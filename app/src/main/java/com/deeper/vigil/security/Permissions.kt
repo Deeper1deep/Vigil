@@ -20,34 +20,25 @@ import androidx.core.content.ContextCompat
 data class PermissionSnapshot(
     val deviceAdmin: Boolean = false,
     val backgroundLocation: Boolean = false,
+    val overlay: Boolean = false,
     val batteryExempt: Boolean = false,
     val notificationPolicy: Boolean = false,
-    val sms: Boolean = false,
-    val phoneState: Boolean = false,
-    val notifications: Boolean = false,
 ) {
     val grantedCount: Int
-        get() = listOf(
-            deviceAdmin, backgroundLocation, batteryExempt, notificationPolicy, sms, phoneState, notifications,
-        ).count { it }
+        get() = listOf(deviceAdmin, backgroundLocation, overlay, batteryExempt, notificationPolicy).count { it }
 
     val complete: Boolean
-        get() = grantedCount == TOTAL
+        get() = grantedCount == 5
 
     companion object {
-        /** Rows shown on the setup screen. Keep in step with the rows themselves. */
-        const val TOTAL = 7
-
         fun read(context: Context) = PermissionSnapshot(
             deviceAdmin = isDeviceAdmin(context),
             backgroundLocation = hasBackgroundLocation(context),
+            overlay = Settings.canDrawOverlays(context),
             batteryExempt = context.getSystemService(PowerManager::class.java)
                 ?.isIgnoringBatteryOptimizations(context.packageName) == true,
             notificationPolicy = context.getSystemService(NotificationManager::class.java)
                 ?.isNotificationPolicyAccessGranted == true,
-            sms = hasSms(context),
-            phoneState = hasPhoneState(context),
-            notifications = hasNotifications(context),
         )
     }
 }
@@ -79,21 +70,8 @@ fun requestDeviceAdminIntent(context: Context): Intent =
             "Vigil بيستخدم مدير الجهاز عشان يمنع إلغاء التثبيت ويقفل التليفون عن بعد.",
         )
 
-fun hasSms(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
-        PackageManager.PERMISSION_GRANTED &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) ==
-        PackageManager.PERMISSION_GRANTED
-
-fun hasNotifications(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
-    return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-        PackageManager.PERMISSION_GRANTED
-}
-
-fun hasPhoneState(context: Context): Boolean =
-    ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
-        PackageManager.PERMISSION_GRANTED
+fun overlaySettingsIntent(context: Context): Intent =
+    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
 
 fun batterySettingsIntent(context: Context): Intent =
     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
