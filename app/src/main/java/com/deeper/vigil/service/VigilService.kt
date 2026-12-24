@@ -64,7 +64,7 @@ class VigilService : Service() {
         com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
         if (mode == com.deeper.vigil.data.ServiceMode.VISIBLE) {
             createChannel()
-            startForegroundSafely()
+            if (!startForegroundSafely()) return
         } else {
             // Silent mode is not a foreground service. Android/OEM policy may stop it and may
             // block a background restart; the heartbeat is best-effort only.
@@ -93,7 +93,7 @@ class VigilService : Service() {
      * boot or settings path can hit that. Ask for the type we can actually satisfy, and if even the
      * plain data-sync service is refused, stop quietly instead of crashing the app.
      */
-    private fun startForegroundSafely() {
+    private fun startForegroundSafely(): Boolean {
         val notification = buildNotification()
         val locationOk = com.deeper.vigil.security.hasFineLocation(this) &&
             runCatching { getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled == true }
@@ -120,7 +120,9 @@ class VigilService : Service() {
                 "التليفون",
             )
             stopSelf()
+            return false
         }
+        return true
     }
 
     /** Airplane mode and a dying battery both leave a trail, even when the radio is off. */
