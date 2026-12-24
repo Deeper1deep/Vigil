@@ -1,0 +1,37 @@
+# Vigil security review
+
+Status: active review on `feature/intruder-detection-engine`.
+This document records verified code changes and remaining work. It is not a claim that the app is vulnerability-free.
+
+## Changes made in this branch
+
+- Telegram ownership is no longer assigned to whoever sends the bot the first message. The owner must enter their numeric Telegram user ID locally; only that account can bind the private alert chat. Non-private chats are rejected.
+- Secret storage fails closed. If Android Keystore-backed encrypted preferences cannot be opened or read, the app refuses to persist credentials in plaintext, removes the legacy plaintext fallback preferences, and disables SMS command authentication.
+- New SMS command secrets use 16 cryptographically random characters. SMS commands with future/expired timestamps are rejected, accepted message fingerprints are persisted to block replay, and command contents/arguments are redacted from security logs.
+- Telegram alert delivery now checks both HTTP status and the Bot API `ok` field rather than treating every HTTP 200 as success.
+- SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted.
+- Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
+- Release APKs are never signed with the debug key. If release signing secrets are absent, the release artifact is unsigned; partial signing configuration fails the build.
+- Existing protections retained: app components are non-exported where possible, exported system receivers are permission/protected-broadcast constrained, cleartext traffic is disabled, Android backup/device transfer are excluded, and evidence is stored in app-private storage.
+
+## Remaining risks and platform limits
+
+- **Automatic lock-screen media capture is not implemented.** Android does not grant a normal app a camera/microphone start permission from a DeviceAdmin password-failure callback. Evidence selection is owner initiated. Any future camera/microphone capture must be explicitly started by the owner with runtime permissions and a compliant foreground-service notification.
+- **Evidence files do not yet have application-layer encryption at rest.** They are in app-private storage and excluded from backup, but a compromised/rooted device or a serious local compromise can expose them. Add a Keystore-backed encrypted evidence format before treating evidence storage as hardened.
+- **The current SIM comparison uses carrier/operator name, not a guaranteed unique SIM identity.** Android restricts access to identifiers such as ICCID for ordinary apps. Same-carrier SIM swaps may not be detected reliably.
+- **Silent background service mode is not reliable on modern Android.** Background execution limits and OEM battery management can stop it. The visible foreground-service mode is more dependable but must show an Android notification; scheduled work can be delayed.
+- DeviceAdmin callbacks cover Android PIN/password/pattern authentication events exposed by the platform; biometric failures are not available through this API. Device Admin does not make a regular app uninstall-proof.
+- Gmail attachment limits are lower than the evidence store's 50 MB per-file limit. Large files may need Telegram delivery or a separate supported storage destination.
+- A successful CI build does not replace device testing. Validate Android 8–15/16 behavior, Samsung background restrictions, permission denial, process death, reboot, offline retry, and real SMTP/Telegram delivery.
+
+## Required validation before a production release
+
+1. Run unit tests and both APK build variants on the latest branch head.
+2. Test owner pairing with an unrelated Telegram account and verify it cannot claim or command the device.
+3. Test SMS invalid sender, wrong secret, future timestamp, expired message, and replay.
+4. Test Keystore unavailable/key invalidation and verify no secret is written to plaintext preferences.
+5. Test partial destination failures and confirm successful destinations are not resent.
+6. Test evidence size/type/path validation and cleanup after deletion.
+7. Test release signing: signed only with the configured release keystore; otherwise unsigned.
+8. Run static analysis/dependency checks and inspect the final merged diff before any release.
+
