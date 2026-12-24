@@ -66,9 +66,8 @@ class VigilService : Service() {
             createChannel()
             startForegroundSafely()
         } else {
-            // Silent mode: an ordinary background service, no notification, no entry in the
-            // phone's background-activity panel. Android may kill it; the heartbeat revives it and
-            // every kill is counted so the diagnostics screen tells the truth.
+            // Silent mode is not a foreground service. Android/OEM policy may stop it and may
+            // block a background restart; the heartbeat is best-effort only.
             silentMode = true
         }
         startBotIfConfigured()
