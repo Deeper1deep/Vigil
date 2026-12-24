@@ -37,8 +37,19 @@ class SmsCommandReceiver : BroadcastReceiver() {
 
         val settings = VigilSettings(context)
         val owner = settings.ownerPhone.filter { it.isDigit() }
-        val secret = settings.smsSecret
         val log = EventLog(context)
+        if (!settings.secureStorageAvailable) {
+            log.add(
+                LogEntry(
+                    System.currentTimeMillis(),
+                    "أوامر الرسائل متوقفة",
+                    "التخزين المشفر غير متاح؛ تم رفض أوامر SMS بدل استخدام سر غير محمي.",
+                    "التليفون",
+                )
+            )
+            return
+        }
+        val secret = settings.smsSecret
 
         messages.forEach { message ->
             val body = message.messageBody.orEmpty().trim()
