@@ -45,3 +45,5 @@ The launcher mark and the in-app mark are the owner's own artwork.
 SMS commands need the phone secret; remote wipe is Telegram only.
 
 The launcher icon is on after install; hiding it is a choice in Settings.
+
+Android 13+ blocks SMS for sideloaded apps until restricted settings are allowed; the app says so and links to its own page.
