@@ -43,6 +43,7 @@ class VigilService : Service() {
         watchSystem()
         checkRoot()
         startTicker()
+        Thread { runCatching { com.deeper.vigil.net.BotStatus.check(this) } }.apply { isDaemon = true }.start()
         if (!com.deeper.vigil.security.hasSms(this)) {
             EventLog(this).add(
                 LogEntry(

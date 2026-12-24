@@ -246,7 +246,14 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                         hasSmtpPassword = true
                         smtpPassword = ""
                     }
-                    if (token.isNotEmpty()) VigilService.start(context)
+                    if (token.isNotEmpty()) {
+                        VigilService.start(context)
+                        // Ask Telegram straight away whether this token is real, so the control
+                        // screen can say what is missing instead of guessing.
+                        Thread {
+                            runCatching { com.deeper.vigil.net.BotStatus.check(context) }
+                        }.apply { isDaemon = true }.start()
+                    }
                     saved = true
                     }
                 })

@@ -80,6 +80,15 @@ class VigilSettings(context: Context) {
         get() = prefs.getBoolean(KEY_PHONE_RESTRICTED, false)
         set(value) = prefs.edit().putBoolean(KEY_PHONE_RESTRICTED, value).apply()
 
+    /** What the last Telegram check found, so the screen can name the missing part. */
+    var botState: String
+        get() = prefs.getString(KEY_BOT_STATE, "UNKNOWN").orEmpty()
+        set(value) = prefs.edit().putString(KEY_BOT_STATE, value).apply()
+
+    var botUsername: String
+        get() = prefs.getString(KEY_BOT_USERNAME, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_BOT_USERNAME, value).apply()
+
     /** True only when the owner chose to hide the launcher icon. Never a build default. */
     var hideLauncher: Boolean
         get() = prefs.getBoolean(KEY_HIDE_LAUNCHER, false)
@@ -169,6 +178,8 @@ class VigilSettings(context: Context) {
         const val KEY_OWNER_PHONE = "owner_phone"
         const val KEY_REWARD = "reward_text"
         const val KEY_SIM = "last_sim_name"
+        const val KEY_BOT_STATE = "bot_state"
+        const val KEY_BOT_USERNAME = "bot_username"
         const val KEY_SMS_RESTRICTED = "sms_restricted"
         const val KEY_PHONE_RESTRICTED = "phone_state_restricted"
         const val KEY_HIDE_LAUNCHER = "hide_launcher"

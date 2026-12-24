@@ -27,6 +27,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.withContext
+import com.deeper.vigil.net.BotStatus
+import com.deeper.vigil.net.BotState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -73,6 +77,11 @@ fun ControlScreen() {
     var recent by remember { mutableStateOf(log.list().take(3)) }
     var showAdd by remember { mutableStateOf(false) }
     var backup by remember { mutableStateOf(settings.backupTarget) }
+    var botState by remember { mutableStateOf(BotStatus.state(context)) }
+    LaunchedEffect(Unit) {
+        withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { BotStatus.check(context) } }
+        botState = BotStatus.state(context)
+    }
 
     Column(
         Modifier
@@ -99,8 +108,19 @@ fun ControlScreen() {
                 Column(Modifier.weight(1f)) {
                     Text("بوت التليجرام", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "بيتفعّل لما تحط توكن البوت في الإعدادات",
-                        color = VigilColors.TextTertiary,
+                        when (botState) {
+                            BotState.NO_TOKEN -> "مفيش توكن محفوظ. حطه في الإعدادات."
+                            BotState.NO_NETWORK -> "التوكن محفوظ، بس مفيش إنترنت دلوقتي."
+                            BotState.REJECTED -> "تليجرام رفض التوكن. اتأكد إنك ناسخه كامل من BotFather."
+                            BotState.WAITING_FOR_OWNER -> "التوكن شغال (@$botUsername). ناقص إنك تبعت أول رسالة للبوت من حسابك، عشان يتعرف على شاتك."
+                            BotState.READY -> "شغال (@$botUsername). الأوامر بتتقبل من شاتك الخاص بس."
+                            BotState.UNKNOWN -> "لسه بيتأكد من التوكن…"
+                        },
+                        color = when (botState) {
+                            BotState.READY -> VigilColors.Ok
+                            BotState.REJECTED, BotState.NO_TOKEN -> VigilColors.Bad
+                            else -> VigilColors.TextTertiary
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
