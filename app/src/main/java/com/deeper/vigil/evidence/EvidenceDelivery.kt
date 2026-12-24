@@ -45,6 +45,7 @@ object EvidenceDelivery {
         var failed = 0
         store.pending().forEach { record ->
             var hadFailure = false
+            var lastError = "Evidence delivery is incomplete"
             val file = try {
                 store.fileFor(record) ?: throw IOException("Evidence file is missing or changed")
             } catch (error: Exception) {
@@ -58,7 +59,7 @@ object EvidenceDelivery {
                     sendDocument(token, chatId, file, record)
                     store.markTargetDelivered(record.id, telegramTarget)
                 } catch (error: Exception) {
-                    store.markFailed(record.id, error.message ?: "Telegram upload failed")
+                    lastError = error.message ?: "Telegram upload failed"
                     hadFailure = true
                 }
             }
@@ -79,7 +80,7 @@ object EvidenceDelivery {
                     )
                     store.markTargetDelivered(record.id, emailTarget)
                 } catch (error: Exception) {
-                    store.markFailed(record.id, error.message ?: "Email upload failed")
+                    lastError = error.message ?: "Email upload failed"
                     hadFailure = true
                 }
             }
@@ -90,6 +91,7 @@ object EvidenceDelivery {
                 store.markDelivered(record.id)
                 delivered++
             } else if (hadFailure) {
+                store.markFailed(record.id, lastError)
                 failed++
             } else {
                 store.markFailed(record.id, "One or more destinations are not configured")
