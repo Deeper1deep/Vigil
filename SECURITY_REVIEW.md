@@ -40,7 +40,9 @@ This document records verified code changes and remaining work. It is not a clai
 
 ## CI status snapshot
 
-- The last completed successful CI run was [Build #87](https://github.com/Deeper1deep/Vigil/actions/runs/51687008258), on commit `b598f1acf4919fd73f54d550d48f5940edf07671`.
-- That run passed unit tests, Debug APK build, Release APK build, and artifact upload.
-- The branch has received additional security and retry changes after that commit. Those newer changes are **not yet CI-validated**. Run the `Build` workflow manually on `feature/intruder-detection-engine` before considering the branch ready.
-- The workflow now includes Android lint and labels unsigned release artifacts explicitly.
+- [Build #156](https://github.com/Deeper1deep/Vigil/actions/runs/51689061436), on commit `b55bd2ffca8090541390fa874a7b1c82c0ac91a2`, completed unit tests successfully.
+- Android lint failed on that run with 5 errors and 32 warnings. The first reported error was the app's attempt to broadcast the protected `ACTION_CLOSE_SYSTEM_DIALOGS` action from `CommandHandler.kt`; that broadcast has since been removed while retaining the app-scoped dead-mode close broadcast.
+- Debug and release APK build steps were skipped because the workflow stopped after lint failed. No APK from Build #156 is validated.
+- The lint report is now configured to upload even when lint fails, so the remaining findings can be reviewed from the next workflow run.
+- Commits after Build #156 have not yet been CI-validated. Run the `Build` workflow manually on `feature/intruder-detection-engine` before considering the branch ready.
+- Release signing remains fail-closed: without release signing secrets, the release APK is intentionally unsigned.
