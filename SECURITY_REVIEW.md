@@ -6,12 +6,14 @@ This document records verified code changes and remaining work. It is not a clai
 ## Changes made in this branch
 
 - Telegram ownership is no longer assigned to whoever sends the bot the first message. The owner must enter their numeric Telegram user ID locally; only that account can bind the private alert chat. Non-private chats are rejected.
-- Secret storage fails closed. If Android Keystore-backed encrypted preferences cannot be opened or read, the app refuses to persist credentials in plaintext, removes the legacy plaintext fallback preferences, and disables SMS command authentication.
+- Secret storage fails closed. If Android Keystore-backed encrypted preferences cannot be opened or read, the app refuses to persist credentials in plaintext, removes the legacy plaintext fallback preferences, disables SMS command authentication, and blocks entry to the protected app UI rather than treating a missing hash as an unlocked state.
 - New SMS command secrets use 16 cryptographically random characters. SMS commands with future/expired timestamps are rejected, accepted message fingerprints are persisted to block replay, and command contents/arguments are redacted from security logs.
-- Telegram alert delivery now checks both HTTP status and the Bot API `ok` field rather than treating every HTTP 200 as success.
-- SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted.
+- Telegram alert delivery now checks both HTTP status and the Bot API `ok` field rather than treating every HTTP 200 as success. Scheduled polling no longer performs a 25-second long poll on the broadcast receiver thread.
+- SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted, TLS hostname verification is explicitly enabled, and attachment filenames are restricted to safe characters.
 - Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
-- Release APKs are never signed with the debug key. If release signing secrets are absent, the release artifact is unsigned; partial signing configuration fails the build.
+- Release APKs are never signed with the debug key. If release signing secrets are absent, the release artifact is unsigned and CI labels it accordingly; partial signing configuration fails the build.
+- The evidence retry thread is stopped when its service is destroyed; Telegram polling workers are interruptible and process errors without logging command arguments.
+- Failed/invalid SMS and Telegram command contents are redacted from security logs; the custom lock screen no longer claims that five failed attempts lock the Android device itself.
 - Existing protections retained: app components are non-exported where possible, exported system receivers are permission/protected-broadcast constrained, cleartext traffic is disabled, Android backup/device transfer are excluded, and evidence is stored in app-private storage.
 
 ## Remaining risks and platform limits
@@ -22,6 +24,7 @@ This document records verified code changes and remaining work. It is not a clai
 - **Silent background service mode is not reliable on modern Android.** Background execution limits and OEM battery management can stop it. The visible foreground-service mode is more dependable but must show an Android notification; scheduled work can be delayed.
 - DeviceAdmin callbacks cover Android PIN/password/pattern authentication events exposed by the platform; biometric failures are not available through this API. Device Admin does not make a regular app uninstall-proof.
 - Gmail attachment limits are lower than the evidence store's 50 MB per-file limit. Large files may need Telegram delivery or a separate supported storage destination.
+- Ordinary alert retry is not yet a fully acknowledged per-destination queue: transient API failures are logged, but delivery can still be lost or duplicated around retries. Evidence delivery has per-destination progress; ordinary alerts need the same durable queue design.
 - A successful CI build does not replace device testing. Validate Android 8–15/16 behavior, Samsung background restrictions, permission denial, process death, reboot, offline retry, and real SMTP/Telegram delivery.
 
 ## Required validation before a production release
