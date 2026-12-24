@@ -145,7 +145,7 @@ object CommandHandler {
             }
 
             else -> {
-                log(context, "أمر مش معروف", text, actor)
+                log(context, "أمر مش معروف", rawCommand, actor)
                 "أمر مش معروف: /$command"
             }
         }
