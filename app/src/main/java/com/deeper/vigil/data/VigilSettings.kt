@@ -180,6 +180,7 @@ class VigilSettings(context: Context) {
         get() {
             if (!secure.encrypted) return "غير متاح"
             val existing = secure.get(KEY_SMS_SECRET)
+            if (!secure.encrypted) return "غير متاح"
             if (existing.isNotEmpty()) return existing
             val random = SecureRandom()
             val fresh = buildString {
@@ -187,8 +188,10 @@ class VigilSettings(context: Context) {
                     append(ALPHABET[random.nextInt(ALPHABET.length)])
                 }
             }
-            secure.put(KEY_SMS_SECRET, fresh)
-            return fresh
+            return runCatching {
+                secure.put(KEY_SMS_SECRET, fresh)
+                fresh
+            }.getOrDefault("غير متاح")
         }
 
     /** The owner's private chat with the bot. Commands from any other chat are refused. */
