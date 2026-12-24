@@ -68,7 +68,7 @@ object EmailSender {
                 s.soTimeout = 90_000
                 val reader = s.getInputStream().bufferedReader()
                 val writer = s.getOutputStream().bufferedWriter()
-    
+
                 fun readReply(): String {
                     val first = reader.readLine() ?: error("smtp closed")
                     var line = first
@@ -77,24 +77,24 @@ object EmailSender {
                     }
                     return first
                 }
-    
+
                 fun expect(code: String) {
                     val reply = readReply()
                     if (!reply.startsWith(code)) error("smtp expected $code, got $reply")
                 }
-    
+
                 fun expectOneOf(vararg codes: String) {
                     val reply = readReply()
                     if (codes.none(reply::startsWith)) {
                         error("smtp expected one of ${codes.joinToString(" or ")}, got $reply")
                     }
                 }
-    
+
                 fun command(line: String) {
                     writer.write(line + "\r\n")
                     writer.flush()
                 }
-    
+
                 expect("220")
                 command("EHLO vigil")
                 expect("250")
@@ -104,17 +104,17 @@ object EmailSender {
                 expect("334")
                 command(Base64.encodeToString(appPassword.toByteArray(), Base64.NO_WRAP))
                 expect("235")
-    
+
                 command("MAIL FROM:<$safeFrom>")
                 expect("250")
                 safeRecipients.forEach { recipient ->
                     command("RCPT TO:<$recipient>")
                     expectOneOf("250", "251")
                 }
-    
+
                 command("DATA")
                 expect("354")
-    
+
                 if (attachment == null) {
                     writer.write(buildString {
                         append("From: Vigil <$safeFrom>\r\n")
@@ -151,7 +151,7 @@ object EmailSender {
                     }
                     writer.write("\r\n--$boundary--\r\n")
                 }
-    
+
                 writer.write(".\r\n")
                 writer.flush()
                 expect("250")
