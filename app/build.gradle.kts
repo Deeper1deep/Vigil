@@ -1,7 +1,20 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// The release key is never stored in this repository. CI passes it as three secrets;
+// when they are absent the release build falls back to the debug key so the branch still builds.
+val keystoreBase64 = System.getenv("VIGIL_KEYSTORE_B64").orEmpty()
+val keystorePassword = System.getenv("VIGIL_KEYSTORE_PASSWORD").orEmpty()
+val keystoreAlias = System.getenv("VIGIL_KEY_ALIAS").orEmpty().ifEmpty { "vigil" }
+val releaseKeystoreFile = layout.buildDirectory.file("vigil-release.jks").get().asFile
+if (keystoreBase64.isNotEmpty()) {
+    releaseKeystoreFile.parentFile?.mkdirs()
+    releaseKeystoreFile.writeBytes(Base64.getDecoder().decode(keystoreBase64))
 }
 
 android {
@@ -13,8 +26,19 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
         manifestPlaceholders["devLauncher"] = "false"
+    }
+
+    signingConfigs {
+        create("release") {
+            if (keystoreBase64.isNotEmpty()) {
+                storeFile = releaseKeystoreFile
+                storePassword = keystorePassword
+                keyAlias = keystoreAlias
+                keyPassword = keystorePassword
+            }
+        }
     }
 
     buildTypes {
@@ -23,6 +47,11 @@ android {
             manifestPlaceholders["devLauncher"] = "true"
         }
         release {
+            signingConfig = if (keystoreBase64.isNotEmpty()) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
