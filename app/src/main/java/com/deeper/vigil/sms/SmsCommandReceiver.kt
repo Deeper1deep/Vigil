@@ -9,6 +9,7 @@ import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.CommandHandler
+import java.security.MessageDigest
 
 /**
  * The fallback when there is no data at all: a text message with "vigil <secret> <command>".
@@ -63,8 +64,8 @@ class SmsCommandReceiver : BroadcastReceiver() {
                     log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", body, sender))
                     return@forEach
                 }
-                age > TEN_MINUTES -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر قديمة", body, sender))
+                age < 0L || age > TEN_MINUTES -> {
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", body, sender))
                     return@forEach
                 }
                 !words[1].equals(secret, ignoreCase = true) -> {
@@ -76,6 +77,21 @@ class SmsCommandReceiver : BroadcastReceiver() {
                     reply(context, message, "المسح مش بيتنفذ من رسالة. استخدم تليجرام.")
                     return@forEach
                 }
+            }
+
+            val fingerprint = MessageDigest.getInstance("SHA-256")
+                .digest("$sender|\u0000${message.timestampMillis}|\u0000$body".toByteArray(Charsets.UTF_8))
+                .joinToString("") { byte -> "%02x".format(byte) }
+            val replayPrefs = context.getSharedPreferences(REPLAY_PREFS, Context.MODE_PRIVATE)
+            val seen = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty()
+            if (fingerprint in seen) {
+                log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر مكررة", "تم رفض إعادة تنفيذ نفس رسالة SMS.", sender))
+                return@forEach
+            }
+            val updatedSeen = (seen + fingerprint).takeLast(MAX_SEEN_MESSAGES).toSet()
+            if (!replayPrefs.edit().putStringSet(KEY_SEEN, updatedSeen).commit()) {
+                log.add(LogEntry(System.currentTimeMillis(), "تعذر حفظ حماية إعادة الرسائل", "تم رفض الأمر لأن سجل منع التكرار لم يُحفظ.", sender))
+                return@forEach
             }
 
             val command = words.drop(2).joinToString(" ")
@@ -105,5 +121,8 @@ class SmsCommandReceiver : BroadcastReceiver() {
 
     private companion object {
         const val TEN_MINUTES = 10 * 60 * 1000L
+        const val REPLAY_PREFS = "vigil_sms_replay"
+        const val KEY_SEEN = "seen_fingerprints"
+        const val MAX_SEEN_MESSAGES = 64
     }
 }
