@@ -9,11 +9,20 @@ so plainly where Android does not allow something.
 
 - Remote lock, ring, locate and wipe from Telegram, with SMS as the fallback when there is no data.
 - A lock screen of its own with the owner's number and a reward line, shown before anything else.
-- Dead mode: a black screen that does not open until the owner turns it off.
-- Alerts to Telegram and email on wrong unlock attempts, SIM change and low battery. Email goes out over SMTP with an app password the owner enters once in Settings; the credential is stored encrypted on the device and never in the build.
+- Dead mode: a black screen that closes itself the moment the owner sends `/normal`, or when the
+  owner's code is entered after five taps in the corner.
+- Alerts to Telegram and email on wrong unlock attempts, SIM change, airplane mode and low battery.
+  Email goes out over SMTP with an app password the owner enters once in Settings; the credential is
+  stored encrypted on the device and never in the build.
+- Alerts that are written while the phone has no connection are queued and sent when it comes back.
+- Commands are accepted only from the owner, only in a private Telegram chat. Groups and channels
+  are refused, because a reply there would show the phone's position to everyone in it.
 - A log of everything that happened, with times.
-- No launcher icon in release builds; the app opens from the dialer with `*#*#84445#*#*`.
-- Device admin, so it cannot be uninstalled without the owner deactivating it first.
+- No launcher entry in release builds; the app opens from the dialer with `*#*#84445#*#*`. The
+  launcher icon still exists, because the system uses it in Settings, in the app switcher and in the
+  installer.
+- Device admin, so lock and wipe work. It does not block an uninstall on a normal phone: Android only
+  allows that for device-owner apps. What it does do is report the moment the admin is turned off.
 
 ## What it does not do, and will not
 
@@ -22,20 +31,11 @@ so plainly where Android does not allow something.
 - It cannot read WhatsApp messages, count wrong attempts on the system lock screen, survive a
   factory reset from recovery, or hide its own notification completely. Those are Android limits,
   not missing features.
+- The location command reports the last position the phone recorded, with how old it is. It is not a
+  live fix, and the app says so rather than implying one.
 
 ## Status
 
-Early scaffold: project skeleton, design system, first-run permission flow, home screen, hidden
-launcher and the secret dial code. Nothing is published yet.
-
-## Build
-
-```
-gradle :app:assembleDebug
-```
-
-CI builds a debug APK on every push to `main`.
-
-## Licence
-
-GPL-3.0. See LICENSE.
+In progress. Remote commands, the lock screen, dead mode, alerts, trusted contacts and the settings
+screen are in place; the audit fixes and the release build are being finished. Nothing is published
+yet.
