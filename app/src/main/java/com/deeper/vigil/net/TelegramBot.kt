@@ -24,16 +24,20 @@ class TelegramBot(private val context: Context, private val token: String) {
 
     private var worker: Thread? = null
 
+    @Synchronized
     fun start() {
-        if (worker != null) return
+        if (worker?.isAlive == true) return
+        running = true
         worker = Thread({ poll() }, "vigil-telegram").apply {
             isDaemon = true
             start()
         }
     }
 
+    @Synchronized
     fun stop() {
         running = false
+        worker?.interrupt()
         worker = null
     }
 
@@ -47,12 +51,23 @@ class TelegramBot(private val context: Context, private val token: String) {
             val updates = try {
                 getUpdates(offset)
             } catch (error: Exception) {
-                Thread.sleep(5_000)
+                if (!running || Thread.currentThread().isInterrupted) break
+                runCatching { Thread.sleep(5_000) }
                 continue
             }
-            process(updates, settings, contacts, log)
+            runCatching { process(updates, settings, contacts, log) }
+                .onFailure {
+                    log.add(
+                        LogEntry(
+                            System.currentTimeMillis(),
+                            "تعذر معالجة تحديث من تليجرام",
+                            "حصل خطأ داخلي أثناء معالجة تحديث؛ لم يتم تسجيل محتوى الرسالة.",
+                            "تليجرام",
+                        )
+                    )
+                }
             offset = settings.telegramOffset
-            if (updates.isEmpty()) Thread.sleep(2_000)
+            if (updates.isEmpty()) runCatching { Thread.sleep(2_000) }
         }
     }
 
