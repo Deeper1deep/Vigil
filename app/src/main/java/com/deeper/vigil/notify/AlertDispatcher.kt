@@ -27,12 +27,33 @@ object AlertDispatcher {
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
 
+        val emailRecipients = buildList {
+            if (settings.emailConfigured) {
+                if (settings.alertEmail.isNotEmpty()) add(settings.alertEmail)
+                addAll(contacts.emails())
+            }
+        }
+        val smtpUser = settings.smtpUser
+        val smtpPassword = settings.smtpPassword
+        val emailSubject = title
+        val emailBody = detail
+
         val targets = buildList {
             if (settings.telegramBotToken.isNotEmpty()) {
                 if (contacts.ownerTelegramId.isNotEmpty()) add(contacts.ownerTelegramId)
                 addAll(contacts.telegramIds())
             }
         }
+        if (emailRecipients.isNotEmpty() && smtpUser.isNotEmpty()) {
+            executor.execute {
+                runCatching {
+                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, emailSubject, emailBody)
+                }.onFailure {
+                    log.add(LogEntry(System.currentTimeMillis(), "الإيميل مابعتش", it.message.orEmpty(), smtpUser))
+                }
+            }
+        }
+
         if (targets.isEmpty() || settings.telegramBotToken.isEmpty()) return
 
         val token = settings.telegramBotToken

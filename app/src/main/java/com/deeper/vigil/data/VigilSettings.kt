@@ -29,9 +29,22 @@ class VigilSettings(context: Context) {
         get() = secure.get(KEY_BOT_TOKEN)
         set(value) = secure.put(KEY_BOT_TOKEN, value.trim())
 
+    /** Where the alerts are sent. Not a secret, but personal. */
     var alertEmail: String
-        get() = secure.get(KEY_EMAIL)
-        set(value) = secure.put(KEY_EMAIL, value.trim())
+        get() = prefs.getString(KEY_EMAIL, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_EMAIL, value.trim()).apply()
+
+    /** The Gmail address the app sends from, and its app password. Both stay encrypted. */
+    var smtpUser: String
+        get() = secure.get(KEY_SMTP_USER)
+        set(value) = secure.put(KEY_SMTP_USER, value.trim())
+
+    var smtpPassword: String
+        get() = secure.get(KEY_SMTP_PASSWORD)
+        set(value) = secure.put(KEY_SMTP_PASSWORD, value.trim())
+
+    val emailConfigured: Boolean
+        get() = alertEmail.isNotEmpty() && smtpUser.isNotEmpty() && smtpPassword.isNotEmpty()
 
     /** Salted hash of the lock code. There is no getter for the code itself, on purpose. */
     var lockCodeHash: String
@@ -65,6 +78,8 @@ class VigilSettings(context: Context) {
         const val KEY_BACKUP = "backup_target"
         const val KEY_BOT_TOKEN = "telegram_bot_token"
         const val KEY_EMAIL = "alert_email"
+        const val KEY_SMTP_USER = "smtp_user"
+        const val KEY_SMTP_PASSWORD = "smtp_password"
         const val KEY_LOCK_HASH = "lock_code_hash"
         const val KEY_OWNER_PHONE = "owner_phone"
         const val KEY_REWARD = "reward_text"

@@ -10,7 +10,7 @@ so plainly where Android does not allow something.
 - Remote lock, ring, locate and wipe from Telegram, with SMS as the fallback when there is no data.
 - A lock screen of its own with the owner's number and a reward line, shown before anything else.
 - Dead mode: a black screen that does not open until the owner turns it off.
-- Alerts to Telegram on wrong unlock attempts, SIM change and low battery. Email delivery is not implemented yet.
+- Alerts to Telegram and email on wrong unlock attempts, SIM change and low battery. Email goes out over SMTP with an app password the owner enters once in Settings; the credential is stored encrypted on the device and never in the build.
 - A log of everything that happened, with times.
 - No launcher icon in release builds; the app opens from the dialer with `*#*#84445#*#*`.
 - Device admin, so it cannot be uninstalled without the owner deactivating it first.

@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
@@ -42,6 +43,10 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var phone by remember { mutableStateOf(settings.ownerPhone) }
     var reward by remember { mutableStateOf(settings.rewardText) }
     var token by remember { mutableStateOf(settings.telegramBotToken) }
+    var alertEmail by remember { mutableStateOf(settings.alertEmail) }
+    var smtpUser by remember { mutableStateOf(settings.smtpUser) }
+    var smtpPassword by remember { mutableStateOf("") }
+    var hasSmtpPassword by remember { mutableStateOf(settings.smtpPassword.isNotEmpty()) }
     var saved by remember { mutableStateOf(false) }
 
     Column(
@@ -99,6 +104,40 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("الإيميل")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = alertEmail,
+                    onValueChange = { alertEmail = it },
+                    label = { Text("إيميل التنبيهات (المستقبل)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = smtpUser,
+                    onValueChange = { smtpUser = it },
+                    label = { Text("إيميل الإرسال (Gmail)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = smtpPassword,
+                    onValueChange = { smtpPassword = it },
+                    label = { Text(if (hasSmtpPassword) "كلمة سر التطبيق (متخزنة — سيبها فاضية لو مش عايز تغيّرها)" else "كلمة سر التطبيق من جوجل") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(text = "حفظ", onClick = {
                     if (lockCode.isNotBlank()) {
@@ -109,6 +148,13 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     settings.ownerPhone = phone
                     settings.rewardText = reward
                     settings.telegramBotToken = token
+                    settings.alertEmail = alertEmail
+                    settings.smtpUser = smtpUser
+                    if (smtpPassword.isNotBlank()) {
+                        settings.smtpPassword = smtpPassword
+                        hasSmtpPassword = true
+                        smtpPassword = ""
+                    }
                     if (token.isNotEmpty()) VigilService.start(context)
                     saved = true
                 })

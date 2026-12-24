@@ -127,7 +127,7 @@ fun ControlScreen() {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "التليجرام: يبعت أوامر وتوصله التنبيهات. الإيميل: لسه مش شغال، هنفعّله بعدين.",
+                    "التليجرام: يبعت أوامر وتوصله التنبيهات. الإيميل: توصله التنبيهات بس.",
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -302,8 +302,8 @@ private fun ContactRow(contact: TrustedContact, onRemove: () -> Unit) {
             Text(contact.value, color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
         }
         StatusChip(
-            if (contact.channel == ContactChannel.EMAIL) "إيميل · مش شغال" else "أوامر",
-            if (contact.channel == ContactChannel.EMAIL) VigilColors.Warn else VigilColors.Ok,
+            if (contact.channel == ContactChannel.EMAIL) "إيميل" else "أوامر",
+            if (contact.channel == ContactChannel.EMAIL) VigilColors.TextSecondary else VigilColors.Ok,
         )
         Spacer(Modifier.width(8.dp))
         Box(Modifier.size(28.dp).clickableNoRipple(onRemove), contentAlignment = Alignment.Center) {
@@ -326,7 +326,7 @@ private fun AddContactDialog(onDismiss: () -> Unit, onAdd: (String, String) -> U
         text = {
             Column {
                 Text(
-                    "التليجرام بياخد أوامر وتنبيهات. الإيميل لسه مش مفعّل، فمش هيوصله حاجة دلوقتي.",
+                    "التليجرام بياخد أوامر وتنبيهات، والإيميل بياخد تنبيهات بس.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(12.dp))
