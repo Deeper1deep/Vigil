@@ -27,13 +27,6 @@ import com.deeper.vigil.security.AdminActions
  */
 class VigilService : Service() {
 
-    companion object {
-        @Volatile
-        private var alive = false
-
-        fun isRunning(): Boolean = alive
-    }
-
     private var bot: TelegramBot? = null
     private var simReceiver: BroadcastReceiver? = null
     private var systemReceiver: BroadcastReceiver? = null
@@ -343,6 +336,11 @@ class VigilService : Service() {
     }
 
     companion object {
+        @Volatile
+        private var alive = false
+
+        fun isRunning(): Boolean = alive
+
         private const val CHANNEL_ID = "vigil_service"
         private const val NOTIFICATION_ID = 101
         private const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
@@ -350,8 +348,11 @@ class VigilService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, VigilService::class.java)
+            val visible = VigilSettings(context).serviceMode == com.deeper.vigil.data.ServiceMode.VISIBLE
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // Only the visible mode promises a foreground notification. Starting a foreground
+                // service and then not calling startForeground crashes the app on Android 8+.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && visible) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
