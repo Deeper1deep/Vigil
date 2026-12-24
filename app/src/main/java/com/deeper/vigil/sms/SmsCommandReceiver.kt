@@ -92,7 +92,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
 
             val fingerprint = MessageDigest.getInstance("SHA-256")
                 .digest("$sender|\u0000${message.timestampMillis}|\u0000$body".toByteArray(Charsets.UTF_8))
-                .joinToString("") { byte -> "%02x".format(byte) }
+                .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
             val replayPrefs = context.getSharedPreferences(REPLAY_PREFS, Context.MODE_PRIVATE)
             val seen = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty()
             if (fingerprint in seen) {
