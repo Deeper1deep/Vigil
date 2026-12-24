@@ -116,7 +116,7 @@ fun ControlScreen() {
                             BotState.NO_TOKEN -> "مفيش توكن محفوظ. حطه في الإعدادات."
                             BotState.NO_NETWORK -> "التوكن محفوظ، بس مفيش إنترنت دلوقتي."
                             BotState.REJECTED -> "تليجرام رفض التوكن. اتأكد إنك ناسخه كامل من BotFather."
-                            BotState.WAITING_FOR_OWNER -> "التوكن شغال (@$botUsername). ناقص إنك تبعت أول رسالة للبوت من حسابك، عشان يتعرف على شاتك."
+                            BotState.WAITING_FOR_OWNER -> "التوكن شغال (@$botUsername). اكتب Telegram ID بتاعك في الإعدادات، وبعدها ابعت /start للبوت من شاتك الخاص."
                             BotState.READY -> "شغال (@$botUsername). الأوامر بتتقبل من شاتك الخاص بس."
                             BotState.UNKNOWN -> "لسه بيتأكد من التوكن…"
                         },
