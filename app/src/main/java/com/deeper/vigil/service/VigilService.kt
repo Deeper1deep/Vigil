@@ -179,7 +179,17 @@ class VigilService : Service() {
     private fun watchSim() {
         val settings = VigilSettings(this)
         val manager = getSystemService(TelephonyManager::class.java)
-        val current = runCatching { manager?.simOperatorName.orEmpty() }.getOrDefault("")
+        // A read that fails (no phone-state permission, or the radio is busy) must not look like
+        // "the SIM name is empty", because then a real SIM change would be invisible.
+        val current = runCatching { manager?.simOperatorName.orEmpty() }.getOrElse { error ->
+            AlertDispatcher.dispatch(
+                this,
+                "مش قادر أقرا اسم الشريحة",
+                "مراقبة تغيير الشريحة مش شغالة: ${error.message.orEmpty()}",
+                "التليفون",
+            )
+            ""
+        }
 
         if (settings.lastSimName.isEmpty()) {
             settings.lastSimName = current
