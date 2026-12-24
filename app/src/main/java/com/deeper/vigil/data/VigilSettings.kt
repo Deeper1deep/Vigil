@@ -177,6 +177,7 @@ class VigilSettings(context: Context) {
      */
     val smsSecret: String
         get() {
+            if (!secure.encrypted) return "غير متاح"
             val existing = secure.get(KEY_SMS_SECRET)
             if (existing.isNotEmpty()) return existing
             val fresh = buildString {
