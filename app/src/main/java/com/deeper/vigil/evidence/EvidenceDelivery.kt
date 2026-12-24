@@ -10,6 +10,7 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -25,7 +26,20 @@ object EvidenceDelivery {
         val contacts = TrustedContacts(appContext)
         val token = settings.telegramBotToken
         val chatId = settings.ownerChatId
-        val telegramTarget = if (token.isNotBlank() && chatId.isNotBlank()) "telegram:$chatId" else null
+        val tokenFingerprint = if (token.isNotBlank()) {
+            MessageDigest.getInstance("SHA-256")
+                .digest(token.toByteArray(Charsets.UTF_8))
+                .take(8)
+                .joinToString("") { byte -> "%02x".format(byte) }
+        } else {
+            ""
+        }
+        // Keep only a short hash in delivery metadata; never persist the bot token itself.
+        val telegramTarget = if (token.isNotBlank() && chatId.isNotBlank()) {
+            "telegram:$chatId:$tokenFingerprint"
+        } else {
+            null
+        }
         val emailRecipients = if (settings.emailConfigured) {
             buildList {
                 if (settings.alertEmail.isNotBlank()) add(settings.alertEmail)
