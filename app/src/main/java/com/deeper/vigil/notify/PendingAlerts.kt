@@ -5,8 +5,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Alerts that could not be sent (no network, airplane mode) are queued here and retried,
- * so a thief switching the radio off does not silence the phone.
+ * Durable queue for alerts that have not reached any configured destination.
+ * Access is serialized across instances in this process to avoid lost updates.
  */
 data class PendingAlert(val at: Long, val title: String, val detail: String)
 
@@ -14,13 +14,25 @@ class PendingAlerts(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("vigil_pending", Context.MODE_PRIVATE)
 
-    fun add(title: String, detail: String) {
-        val items = list().toMutableList()
+    fun add(title: String, detail: String) = synchronized(LOCK) {
+        val items = readItems().toMutableList()
+        if (items.any { it.title == title && it.detail == detail }) return@synchronized
         items.add(PendingAlert(System.currentTimeMillis(), title, detail))
-        save(items.take(MAX))
+        save(items.takeLast(MAX))
     }
 
-    fun list(): List<PendingAlert> {
+    fun list(): List<PendingAlert> = synchronized(LOCK) { readItems() }
+
+    /** Atomically returns and clears the current batch; concurrent additions are not lost. */
+    fun takeAll(): List<PendingAlert> = synchronized(LOCK) {
+        val items = readItems()
+        save(emptyList())
+        items
+    }
+
+    fun clear() = synchronized(LOCK) { save(emptyList()) }
+
+    private fun readItems(): List<PendingAlert> {
         val out = mutableListOf<PendingAlert>()
         runCatching {
             val array = JSONArray(prefs.getString(KEY, "[]").orEmpty())
@@ -32,17 +44,18 @@ class PendingAlerts(context: Context) {
         return out
     }
 
-    fun clear() = prefs.edit().putString(KEY, "[]").apply()
-
     private fun save(items: List<PendingAlert>) {
         val array = JSONArray()
         items.forEach {
             array.put(JSONObject().put("at", it.at).put("title", it.title).put("detail", it.detail))
         }
-        prefs.edit().putString(KEY, array.toString()).apply()
+        check(prefs.edit().putString(KEY, array.toString()).commit()) {
+            "Unable to persist pending alerts"
+        }
     }
 
     private companion object {
+        val LOCK = Any()
         const val KEY = "queue"
         const val MAX = 50
     }
