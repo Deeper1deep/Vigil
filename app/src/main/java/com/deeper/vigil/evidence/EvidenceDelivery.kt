@@ -127,8 +127,9 @@ object EvidenceDelivery {
                     "Vigil evidence\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}",
                 )
                 output.write("--$boundary\r\n".toByteArray())
+                val uploadFileName = file.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
                 output.write(
-                    "Content-Disposition: form-data; name=\"document\"; filename=\"${record.fileName}\"\r\n".toByteArray()
+                    "Content-Disposition: form-data; name=\"document\"; filename=\"$uploadFileName\"\r\n".toByteArray()
                 )
                 output.write("Content-Type: ${record.mediaType.mimeType}\r\n\r\n".toByteArray())
                 file.inputStream().buffered().use { input -> input.copyTo(output) }
