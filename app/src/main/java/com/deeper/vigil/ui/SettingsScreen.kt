@@ -42,7 +42,6 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var phone by remember { mutableStateOf(settings.ownerPhone) }
     var reward by remember { mutableStateOf(settings.rewardText) }
     var token by remember { mutableStateOf(settings.telegramBotToken) }
-    var email by remember { mutableStateOf(settings.alertEmail) }
     var saved by remember { mutableStateOf(false) }
 
     Column(
@@ -99,15 +98,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = email,
-                    onValueChange = { email = it },
-                    label = { Text("إيميل التنبيهات") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(text = "حفظ", onClick = {
                     if (lockCode.isNotBlank()) {
@@ -118,7 +109,6 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     settings.ownerPhone = phone
                     settings.rewardText = reward
                     settings.telegramBotToken = token
-                    settings.alertEmail = email
                     if (token.isNotEmpty()) VigilService.start(context)
                     saved = true
                 })
@@ -163,7 +153,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (settings.secureStorageAvailable) "التوكن والإيميل وكود القفل متخزنين مشفّرين بمفتاح الجهاز."
+                    if (settings.secureStorageAvailable) "التوكن وكود القفل متخزنين مشفّرين بمفتاح الجهاز."
                     else "تحذير: تشفير التخزين مش متاح على الجهاز دا، فالتوكن متخزن من غير تشفير.",
                     color = if (settings.secureStorageAvailable) VigilColors.Ok else VigilColors.Warn,
                     style = MaterialTheme.typography.bodySmall,
