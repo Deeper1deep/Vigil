@@ -204,6 +204,10 @@ class VigilService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (VigilSettings(this).serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         startBotIfConfigured()
         rearmIfNeeded()
         return START_STICKY
