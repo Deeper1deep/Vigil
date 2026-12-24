@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="vigil_bg">#0B1018</color>
-    <color name="vigil_primary">#4D8DFF</color>
-    <color name="vigil_accent">#73D9E8</color>
+    <color name="vigil_bg">#FF0B1018</color>
+    <color name="vigil_blue">#FF4D8DFF</color>
+    <color name="vigil_cyan">#FF73D9E8</color>
+    <!-- The app's own dark, used as the launcher tile so no black square shows. -->
+    <color name="vigil_icon_bg">#FF0B1018</color>
 </resources>
