@@ -2,6 +2,8 @@ package com.deeper.vigil
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.ui.clickableNoRipple
 import com.deeper.vigil.ui.theme.VigilColors
 
@@ -42,8 +45,10 @@ class DeadModeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         setContent {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
+                BackHandler(enabled = true) { /* dead mode is not dismissible with back */ }
                 DeadScreen(onExit = {
                     VigilSettings(this@DeadModeActivity).deadMode = false
                     finish()
@@ -86,7 +91,7 @@ private fun DeadScreen(onExit: () -> Unit) {
                     value = code,
                     onValueChange = { value ->
                         code = value.filter { it.isDigit() }.take(6)
-                        if (code == settings.lockCode && code.isNotEmpty()) onExit()
+                        if (SecretHash.verify(code, settings.lockCodeHash)) onExit()
                     },
                     textStyle = TextStyle(color = Color(0xFFE9F0FA), fontSize = 22.sp),
                     cursorBrush = SolidColor(VigilColors.Primary),

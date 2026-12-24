@@ -27,6 +27,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
+import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.security.requestDeviceAdminIntent
 import com.deeper.vigil.service.VigilService
 import com.deeper.vigil.ui.theme.VigilColors
@@ -36,7 +37,8 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     val context = LocalContext.current
     val settings = remember { VigilSettings(context) }
 
-    var lockCode by remember { mutableStateOf(settings.lockCode) }
+    var lockCode by remember { mutableStateOf("") }
+    var hasCode by remember { mutableStateOf(settings.hasLockCode) }
     var phone by remember { mutableStateOf(settings.ownerPhone) }
     var reward by remember { mutableStateOf(settings.rewardText) }
     var token by remember { mutableStateOf(settings.telegramBotToken) }
@@ -60,7 +62,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 OutlinedTextField(
                     value = lockCode,
                     onValueChange = { value -> lockCode = value.filter { it.isDigit() }.take(6) },
-                    label = { Text("كود القفل") },
+                    label = { Text(if (hasCode) "كود جديد (سيب مكانه فاضي لو مش عايز تغيّره)" else "كود القفل") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     modifier = Modifier.fillMaxWidth(),
@@ -108,7 +110,11 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(text = "حفظ", onClick = {
-                    settings.lockCode = lockCode
+                    if (lockCode.isNotBlank()) {
+                        settings.lockCodeHash = SecretHash.hash(lockCode)
+                        hasCode = true
+                        lockCode = ""
+                    }
                     settings.ownerPhone = phone
                     settings.rewardText = reward
                     settings.telegramBotToken = token
@@ -153,6 +159,13 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Text(
                     "Vigil مش بيصوّر ومش بيسجّل صوت. اللي بيعمله مكتوب في README على GitHub.",
                     color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    if (settings.secureStorageAvailable) "التوكن والإيميل وكود القفل متخزنين مشفّرين بمفتاح الجهاز."
+                    else "تحذير: تشفير التخزين مش متاح على الجهاز دا، فالتوكن متخزن من غير تشفير.",
+                    color = if (settings.secureStorageAvailable) VigilColors.Ok else VigilColors.Warn,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

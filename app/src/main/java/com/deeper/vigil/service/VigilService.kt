@@ -39,7 +39,23 @@ class VigilService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startBotIfConfigured()
+        rearmIfNeeded()
         return START_STICKY
+    }
+
+    /** After a reboot, put the lock screen or dead mode back before anything else. */
+    private fun rearmIfNeeded() {
+        val settings = VigilSettings(this)
+        val target = when {
+            settings.deadMode -> com.deeper.vigil.DeadModeActivity::class.java
+            settings.lockScreenArmed -> com.deeper.vigil.LockActivity::class.java
+            else -> null
+        } ?: return
+        runCatching {
+            startActivity(
+                Intent(this, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            )
+        }
     }
 
     private fun startBotIfConfigured() {
@@ -71,8 +87,8 @@ class VigilService : Service() {
         if (simReceiver == null) {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
-                    if (intent?.action != TelephonyManager.ACTION_SIM_STATE_CHANGED) return
-                    val state = intent.getStringExtra(TelephonyManager.EXTRA_SIM_STATE)
+                    if (intent?.action != ACTION_SIM_STATE_CHANGED) return
+                    val state = intent.getIntExtra(EXTRA_SIM_STATE, -1)
                     if (state == TelephonyManager.SIM_STATE_READY) {
                         val name = runCatching { manager?.simOperatorName.orEmpty() }.getOrDefault("")
                         val stored = VigilSettings(this@VigilService).lastSimName
@@ -89,7 +105,7 @@ class VigilService : Service() {
                     }
                 }
             }
-            registerReceiver(receiver, IntentFilter(TelephonyManager.ACTION_SIM_STATE_CHANGED))
+            registerReceiver(receiver, IntentFilter(ACTION_SIM_STATE_CHANGED))
             simReceiver = receiver
         }
     }
@@ -138,6 +154,8 @@ class VigilService : Service() {
     companion object {
         private const val CHANNEL_ID = "vigil_service"
         private const val NOTIFICATION_ID = 101
+        private const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
+        private const val EXTRA_SIM_STATE = "ss"
 
         fun start(context: Context) {
             val intent = Intent(context, VigilService::class.java)

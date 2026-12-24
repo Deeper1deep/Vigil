@@ -1,6 +1,8 @@
 package com.deeper.vigil
 
+import android.app.Activity
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -74,6 +76,15 @@ private fun VigilApp() {
 
     LaunchedEffect(Unit) {
         if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
+    }
+
+    LaunchedEffect(showOnboarding, tab) {
+        val window = (context as? Activity)?.window ?: return@LaunchedEffect
+        if (showOnboarding || tab == 4) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     Surface(Modifier.fillMaxSize(), color = VigilColors.Bg) {

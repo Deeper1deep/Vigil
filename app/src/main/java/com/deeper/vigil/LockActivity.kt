@@ -1,6 +1,8 @@
 package com.deeper.vigil
 
 import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.CompositionLocalProvider
@@ -17,6 +19,7 @@ class LockActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
@@ -26,6 +29,7 @@ class LockActivity : ComponentActivity() {
         setContent {
             VigilTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                    BackHandler(enabled = true) { /* back does not dismiss the lock screen */ }
                     LockScreen(
                         onUnlocked = { breakIn ->
                             if (breakIn) {

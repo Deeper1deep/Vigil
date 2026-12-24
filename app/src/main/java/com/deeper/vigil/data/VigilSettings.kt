@@ -5,15 +5,19 @@ import android.content.Context
 enum class BackupTarget { OFF, TELEGRAM, DRIVE, BOTH }
 
 /**
- * Small settings store. Photo backup goes to Telegram, to Google Drive, or to both,
- * and the owner picks which.
+ * Settings store.
  *
- * TODO(P3): the Telegram token and the Drive refresh token move into EncryptedSharedPreferences
- * before the bot goes live. Plain preferences are fine for a scaffold, not for secrets.
+ * The lock code is kept only as a salted PBKDF2 hash, and the bot token and alert email live in
+ * EncryptedSharedPreferences backed by the Android Keystore. Nothing secret goes to plain
+ * preferences, and nothing secret is ever written to logcat.
  */
 class VigilSettings(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("vigil_settings", Context.MODE_PRIVATE)
+    private val secure = SecureStore(context)
+
+    /** False when the keystore store could not be opened; the UI warns instead of pretending. */
+    val secureStorageAvailable: Boolean get() = secure.encrypted
 
     var backupTarget: BackupTarget
         get() = runCatching {
@@ -22,19 +26,21 @@ class VigilSettings(context: Context) {
         set(value) = prefs.edit().putString(KEY_BACKUP, value.name).apply()
 
     var telegramBotToken: String
-        get() = prefs.getString(KEY_BOT_TOKEN, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_BOT_TOKEN, value.trim()).apply()
+        get() = secure.get(KEY_BOT_TOKEN)
+        set(value) = secure.put(KEY_BOT_TOKEN, value.trim())
 
     var alertEmail: String
-        get() = prefs.getString(KEY_EMAIL, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_EMAIL, value.trim()).apply()
+        get() = secure.get(KEY_EMAIL)
+        set(value) = secure.put(KEY_EMAIL, value.trim())
 
-    /** The code that opens Vigil's own lock screen and turns dead mode off. */
-    var lockCode: String
-        get() = prefs.getString(KEY_LOCK_CODE, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_LOCK_CODE, value.trim()).apply()
+    /** Salted hash of the lock code. There is no getter for the code itself, on purpose. */
+    var lockCodeHash: String
+        get() = secure.get(KEY_LOCK_HASH)
+        set(value) = secure.put(KEY_LOCK_HASH, value)
 
-    /** The number shown to whoever finds the phone. */
+    val hasLockCode: Boolean get() = lockCodeHash.isNotEmpty()
+
+    /** The number shown to whoever finds the phone. Not a secret, but personal. */
     var ownerPhone: String
         get() = prefs.getString(KEY_OWNER_PHONE, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_OWNER_PHONE, value.trim()).apply()
@@ -43,17 +49,14 @@ class VigilSettings(context: Context) {
         get() = prefs.getString(KEY_REWARD, "فيه مكافأة لمن يرجّعه").orEmpty()
         set(value) = prefs.edit().putString(KEY_REWARD, value.trim()).apply()
 
-    /** When true the phone shows a black screen and refuses to open. */
-    var deadMode: Boolean
-        get() = prefs.getBoolean(KEY_DEAD, false)
-        set(value) = prefs.edit().putBoolean(KEY_DEAD, value).apply()
-
-    /** The SIM operator the phone had when the owner set it up, to spot a swap. */
     var lastSimName: String
         get() = prefs.getString(KEY_SIM, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_SIM, value.trim()).apply()
 
-    /** The lock screen has been armed by the owner or by a remote command. */
+    var deadMode: Boolean
+        get() = prefs.getBoolean(KEY_DEAD, false)
+        set(value) = prefs.edit().putBoolean(KEY_DEAD, value).apply()
+
     var lockScreenArmed: Boolean
         get() = prefs.getBoolean(KEY_ARMED, false)
         set(value) = prefs.edit().putBoolean(KEY_ARMED, value).apply()
@@ -62,11 +65,11 @@ class VigilSettings(context: Context) {
         const val KEY_BACKUP = "backup_target"
         const val KEY_BOT_TOKEN = "telegram_bot_token"
         const val KEY_EMAIL = "alert_email"
-        const val KEY_LOCK_CODE = "lock_code"
+        const val KEY_LOCK_HASH = "lock_code_hash"
         const val KEY_OWNER_PHONE = "owner_phone"
         const val KEY_REWARD = "reward_text"
+        const val KEY_SIM = "last_sim_name"
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"
-        const val KEY_SIM = "last_sim_name"
     }
 }

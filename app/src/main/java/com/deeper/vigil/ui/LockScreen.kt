@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.BreakInDetector
+import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.ui.theme.VigilColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -57,7 +58,7 @@ fun LockScreen(
     val context = LocalContext.current
     val settings = remember { VigilSettings(context) }
     val detector = remember { BreakInDetector() }
-    val code = remember { settings.lockCode }
+    val codeHash = remember { settings.lockCodeHash }
 
     var entered by remember { mutableStateOf("") }
     var attempts by remember { mutableStateOf(0) }
@@ -155,7 +156,7 @@ fun LockScreen(
                                     } else {
                                         if (entered.length < 4) entered += key
                                         if (entered.length == 4) {
-                                            if (code.isNotEmpty() && entered == code) {
+                                            if (codeHash.isNotEmpty() && SecretHash.verify(entered, codeHash)) {
                                                 val event = detector.onUnlocked()
                                                 if (event != null) {
                                                     onUnlocked(true)
@@ -183,7 +184,7 @@ fun LockScreen(
 
         Spacer(Modifier.height(4.dp))
         Text(
-            if (code.isEmpty()) "الكود مش متظبط — ظبطه من الإعدادات" else message.ifEmpty { "بعد 5 محاولات التليفون هيتقفل خلاص" },
+            if (codeHash.isEmpty()) "الكود مش متظبط — ظبطه من الإعدادات" else message.ifEmpty { "بعد 5 محاولات التليفون هيتقفل خلاص" },
             color = VigilColors.Bad,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
