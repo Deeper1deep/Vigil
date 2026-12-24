@@ -37,6 +37,7 @@ data class EvidenceRecord(
     val state: EvidenceDeliveryState,
     val attempts: Int,
     val lastError: String,
+    val deliveredTargets: Set<String> = emptySet(),
 )
 
 /**
@@ -127,6 +128,15 @@ class EvidenceStore(context: Context) {
     }
 
     @Synchronized
+    fun markTargetDelivered(id: String, target: String): Boolean = update(id) {
+        it.copy(
+            state = EvidenceDeliveryState.PENDING,
+            lastError = "",
+            deliveredTargets = it.deliveredTargets + target,
+        )
+    }
+
+    @Synchronized
     fun markDelivered(id: String): Boolean = update(id) {
         it.copy(state = EvidenceDeliveryState.DELIVERED, lastError = "")
     }
@@ -185,6 +195,13 @@ class EvidenceStore(context: Context) {
                             state = state,
                             attempts = item.optInt("attempts"),
                             lastError = item.optString("lastError"),
+                            deliveredTargets = item.optJSONArray("deliveredTargets")?.let { targets ->
+                                buildSet {
+                                    for (targetIndex in 0 until targets.length()) {
+                                        add(targets.optString(targetIndex))
+                                    }
+                                }
+                            } ?: emptySet(),
                         )
                     )
                 }
@@ -207,6 +224,9 @@ class EvidenceStore(context: Context) {
                     .put("state", record.state.name)
                     .put("attempts", record.attempts)
                     .put("lastError", record.lastError)
+                    .put("deliveredTargets", JSONArray().apply {
+                        record.deliveredTargets.forEach(::put)
+                    })
             )
         }
         check(prefs.edit().putString(KEY_RECORDS, array.toString()).commit()) {
