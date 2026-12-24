@@ -60,7 +60,9 @@ private data class Command(val name: String, val description: String, val destru
 private val COMMANDS = listOf(
     Command("/lock", "قفل التليفون بكود جديد"),
     Command("/ring", "رن بأعلى صوت حتى لو صامت"),
-    Command("/loc", "ابعت الموقع الحالي"),
+    Command("/loc", "آخر موقع معروف، مع عمره"),
+    Command("/status", "حالة الحماية والبطارية"),
+    Command("/diag", "تشخيص كل الصلاحيات والخدمات"),
     Command("/dead", "الوضع الميت — شاشة سودة"),
     Command("/normal", "رجّع التليفون طبيعي"),
     Command("/wipe", "مسح كل حاجة على التليفون", destructive = true),

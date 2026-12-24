@@ -135,6 +135,12 @@ object CommandHandler {
                 }
             }
 
+            "diag" -> {
+                val report = Diagnostics.report(context)
+                log(context, "طلب تشخيص", "من $actor", actor)
+                report
+            }
+
             "status" -> {
                 log(context, "طلب حالة", "من $actor", actor)
                 val battery = context.getSystemService(BatteryManager::class.java)

@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
+import com.deeper.vigil.security.Diagnostics
 import com.deeper.vigil.security.LauncherControl
 import com.deeper.vigil.security.appDetailsIntent
 import com.deeper.vigil.security.hasSms
@@ -57,6 +58,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var hidden by remember { mutableStateOf(LauncherControl.isHidden(context)) }
     var iconNote by remember { mutableStateOf("") }
     val smsReady = hasSms(context)
+    var diag by remember { mutableStateOf(Diagnostics.report(context)) }
 
     Column(
         Modifier
@@ -265,6 +267,18 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text("اتحفظ", color = VigilColors.Ok, style = MaterialTheme.typography.bodySmall)
                 }
+                Spacer(Modifier.height(16.dp))
+                SectionTitle("التشخيص", "حالة كل حاجة")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "لو حاجة مش شغالة، الشاشة دي بتقول أي جزء ناقص بالظبط.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(diag, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(text = "حدّث التشخيص", onClick = { diag = Diagnostics.report(context) })
             }
         }
 
