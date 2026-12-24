@@ -77,6 +77,7 @@ object AlertDispatcher {
         }
     }
 
+    @Synchronized
     private fun sendToConfiguredDestinations(context: Context, title: String, detail: String): Boolean {
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
