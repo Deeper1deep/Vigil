@@ -173,7 +173,7 @@ private fun ChipFor(label: String, on: Boolean) {
 }
 
 @Composable
-fun BottomNav() {
+fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -181,20 +181,37 @@ fun BottomNav() {
             .padding(vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
     ) {
-        NavItem("الرئيسية", Icons.Filled.Home, true)
-        NavItem("الموقع", Icons.Filled.LocationOn, false)
-        NavItem("السجل", Icons.Filled.List, false)
-        NavItem("التحكم", Icons.Filled.Send, false)
-        NavItem("الإعدادات", Icons.Filled.Person, false)
+        NavItem("الرئيسية", Icons.Filled.Home, selected == 0) { onSelect(0) }
+        NavItem("الموقع", Icons.Filled.LocationOn, selected == 1) { onSelect(1) }
+        NavItem("السجل", Icons.Filled.List, selected == 2) { onSelect(2) }
+        NavItem("التحكم", Icons.Filled.Send, selected == 3) { onSelect(3) }
+        NavItem("الإعدادات", Icons.Filled.Settings, selected == 4) { onSelect(4) }
     }
 }
 
 @Composable
-private fun NavItem(label: String, icon: ImageVector, selected: Boolean) {
+private fun NavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     val tone = if (selected) VigilColors.Primary else VigilColors.TextTertiary
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickableNoRipple(onClick).padding(horizontal = 6.dp),
+    ) {
         Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(4.dp))
         Text(label, color = tone, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+/** A tab that is designed but not built yet. Says so instead of pretending. */
+@Composable
+fun ComingSoon(title: String, note: String) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Spacer(Modifier.height(120.dp))
+        Text(title, color = VigilColors.Text, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(8.dp))
+        Text(note, color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
     }
 }

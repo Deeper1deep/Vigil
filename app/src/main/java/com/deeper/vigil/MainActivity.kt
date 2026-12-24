@@ -24,6 +24,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.ui.BottomNav
+import com.deeper.vigil.ui.ComingSoon
+import com.deeper.vigil.ui.ControlScreen
 import com.deeper.vigil.ui.HomeScreen
 import com.deeper.vigil.ui.OnboardingScreen
 import com.deeper.vigil.ui.theme.VigilColors
@@ -47,6 +49,7 @@ private fun VigilApp() {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf(PermissionSnapshot.read(context)) }
     var showOnboarding by rememberSaveable { mutableStateOf(!snapshot.complete) }
+    var tab by rememberSaveable { mutableStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -69,13 +72,19 @@ private fun VigilApp() {
                         onDone = { showOnboarding = false },
                     )
                 } else {
-                    HomeScreen(
-                        snapshot = snapshot,
-                        onOpenSetup = { showOnboarding = true },
-                    )
+                    when (tab) {
+                        0 -> HomeScreen(
+                            snapshot = snapshot,
+                            onOpenSetup = { showOnboarding = true },
+                        )
+                        3 -> ControlScreen()
+                        1 -> ComingSoon("الموقع", "خريطة آخر موقع معروف، بتتبني في المرحلة الجاية.")
+                        2 -> ComingSoon("السجل", "كل حركة على التليفون بوقتها ومين عملها.")
+                        else -> ComingSoon("الإعدادات", "التوكن، الإيميل، وكود التطبيق.")
+                    }
                 }
             }
-            BottomNav()
+            BottomNav(selected = tab, onSelect = { tab = it })
         }
     }
 }
