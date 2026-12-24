@@ -8,15 +8,19 @@ import androidx.security.crypto.MasterKey
 /**
  * Keystore-backed storage for credentials and authentication material.
  *
- * Fail closed: if encryption is unavailable, secrets are neither read from nor written to a
- * plaintext fallback. Any legacy fallback file is deleted rather than silently trusted.
+ * Fail closed: if encryption is unavailable or becomes unreadable, secrets are neither read
+ * from nor written to a plaintext fallback. Legacy fallback preferences are removed.
  */
 class SecureStore(context: Context) {
 
     private val appContext = context.applicationContext
     private val securePreferences: SharedPreferences?
 
+    @Volatile
+    private var usable = false
+
     val encrypted: Boolean
+        get() = usable
 
     init {
         securePreferences = runCatching {
@@ -31,22 +35,35 @@ class SecureStore(context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
         }.getOrNull()
-        encrypted = securePreferences != null
+        usable = securePreferences != null
 
-        if (!encrypted) {
-            // Remove data written by older versions that fell back to plaintext preferences.
-            runCatching { appContext.deleteSharedPreferences(FILE_FALLBACK) }
+        // This file was used by an older insecure fallback. Never read or retain it.
+        runCatching { appContext.deleteSharedPreferences(FILE_FALLBACK) }
+    }
+
+    fun get(key: String): String {
+        val preferences = securePreferences ?: return ""
+        if (!usable) return ""
+        return try {
+            preferences.getString(key, "").orEmpty()
+        } catch (_: Exception) {
+            usable = false
+            ""
         }
     }
 
-    fun get(key: String): String =
-        securePreferences?.getString(key, "").orEmpty()
-
     fun put(key: String, value: String) {
-        checkNotNull(securePreferences) {
+        val preferences = securePreferences
+        check(usable && preferences != null) {
             "Secure storage is unavailable; refusing to persist secrets in plaintext"
-        }.edit().putString(key, value).commit().also { saved ->
-            check(saved) { "Unable to persist encrypted secret" }
+        }
+        try {
+            check(preferences.edit().putString(key, value).commit()) {
+                "Unable to persist encrypted secret"
+            }
+        } catch (error: Exception) {
+            usable = false
+            throw IllegalStateException("Secure storage failed; secret was not saved", error)
         }
     }
 
