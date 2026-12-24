@@ -192,7 +192,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 SectionTitle("أوامر الرسائل", if (smsReady) "شغالة" else "مش شغالة")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (smsReady) {
+                    if (smsReady && settings.secureStorageAvailable) {
                         "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${settings.smsSecret} lock"
                     } else {
                         "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اضغط الزر تحت واسمح بالرسائل من صفحة التطبيق."
@@ -265,7 +265,9 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 PrimaryButton(text = "حفظ", onClick = {
                     error = ""
-                    if (lockCode.isNotBlank() && lockCode.length !in 4..8) {
+                    if (!settings.secureStorageAvailable) {
+                        error = "التخزين المشفر غير متاح. تم إيقاف حفظ الأكواد والتوكن وكلمات المرور بدل تخزينها مكشوفة."
+                    } else if (lockCode.isNotBlank() && lockCode.length !in 4..8) {
                         error = "كود القفل لازم يكون من 4 لـ 8 أرقام."
                     } else if (wipeCode.isNotBlank() && wipeCode.length !in 4..8) {
                         error = "كود المسح لازم يكون من 4 لـ 8 أرقام."
@@ -365,7 +367,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (settings.secureStorageAvailable) "التوكن وكود القفل متخزنين مشفّرين بمفتاح الجهاز."
-                    else "تحذير: تشفير التخزين مش متاح على الجهاز دا، فالتوكن متخزن من غير تشفير.",
+                    else "تحذير: التشفير غير متاح؛ التطبيق يرفض حفظ الأسرار بدل تخزينها كنص مكشوف.",
                     color = if (settings.secureStorageAvailable) VigilColors.Ok else VigilColors.Warn,
                     style = MaterialTheme.typography.bodySmall,
                 )
