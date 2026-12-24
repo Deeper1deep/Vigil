@@ -1,0 +1,161 @@
+package com.deeper.vigil.ui
+
+import android.content.Intent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.security.PermissionSnapshot
+import com.deeper.vigil.security.requestDeviceAdminIntent
+import com.deeper.vigil.ui.theme.VigilColors
+
+@Composable
+fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
+    val context = LocalContext.current
+    val settings = remember { VigilSettings(context) }
+
+    var lockCode by remember { mutableStateOf(settings.lockCode) }
+    var phone by remember { mutableStateOf(settings.ownerPhone) }
+    var reward by remember { mutableStateOf(settings.rewardText) }
+    var token by remember { mutableStateOf(settings.telegramBotToken) }
+    var email by remember { mutableStateOf(settings.alertEmail) }
+    var saved by remember { mutableStateOf(false) }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Text("الإعدادات", color = VigilColors.Text, style = MaterialTheme.typography.titleLarge)
+        Spacer(Modifier.height(14.dp))
+
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("شاشة القفل")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = lockCode,
+                    onValueChange = { value -> lockCode = value.filter { it.isDigit() }.take(6) },
+                    label = { Text("كود القفل") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("رقمك اللي هيظهر للسارق") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = reward,
+                    onValueChange = { reward = it },
+                    label = { Text("جملة المكافأة") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("التنبيهات")
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it },
+                    label = { Text("توكن بوت التليجرام") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = email,
+                    onValueChange = { email = it },
+                    label = { Text("إيميل التنبيهات") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                PrimaryButton("حفظ") {
+                    settings.lockCode = lockCode
+                    settings.ownerPhone = phone
+                    settings.rewardText = reward
+                    settings.telegramBotToken = token
+                    settings.alertEmail = email
+                    saved = true
+                }
+                if (saved) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("اتحفظ", color = VigilColors.Ok, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("مدير الجهاز", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (snapshot.deviceAdmin) "مفعّل" else "مش مفعّل — من غيره مفيش قفل ولا منع إلغاء تثبيت",
+                        color = if (snapshot.deviceAdmin) VigilColors.Ok else VigilColors.Warn,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                GhostButton(if (snapshot.deviceAdmin) "الإعداد" else "فعّل") {
+                    if (snapshot.deviceAdmin) {
+                        onOpenSetup()
+                    } else {
+                        context.startActivity(requestDeviceAdminIntent(context))
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("عن التطبيق")
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Vigil مش بيصوّر ومش بيسجّل صوت. اللي بيعمله مكتوب في README على GitHub.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(90.dp))
+    }
+}

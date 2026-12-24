@@ -49,6 +49,7 @@ import com.deeper.vigil.ui.theme.VigilColors
 fun HomeScreen(
     snapshot: PermissionSnapshot,
     onOpenSetup: () -> Unit,
+    onQuickAction: (Int) -> Unit,
 ) {
     Column(
         Modifier
@@ -109,10 +110,10 @@ fun HomeScreen(
 
         Spacer(Modifier.height(14.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            QuickAction("رن", Icons.Filled.Phone, VigilColors.Accent, Modifier.weight(1f))
-            QuickAction("قفل", Icons.Filled.Lock, VigilColors.Primary, Modifier.weight(1f))
-            QuickAction("الموقع", Icons.Filled.LocationOn, VigilColors.Ok, Modifier.weight(1f))
-            QuickAction("وضع ميت", Icons.Filled.MoreVert, VigilColors.Bad, Modifier.weight(1f))
+            QuickAction("رن", Icons.Filled.Phone, VigilColors.Accent, Modifier.weight(1f)) { onQuickAction(0) }
+            QuickAction("قفل", Icons.Filled.Lock, VigilColors.Primary, Modifier.weight(1f)) { onQuickAction(1) }
+            QuickAction("الموقع", Icons.Filled.LocationOn, VigilColors.Ok, Modifier.weight(1f)) { onQuickAction(2) }
+            QuickAction("وضع ميت", Icons.Filled.MoreVert, VigilColors.Bad, Modifier.weight(1f)) { onQuickAction(3) }
         }
 
         Spacer(Modifier.height(14.dp))
@@ -150,12 +151,18 @@ fun HomeScreen(
 }
 
 @Composable
-private fun QuickAction(label: String, icon: ImageVector, tint: Color, modifier: Modifier = Modifier) {
+private fun QuickAction(
+    label: String,
+    icon: ImageVector,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     Box(
         modifier
             .clip(CardShape)
             .background(Brush.verticalGradient(listOf(VigilColors.Surface1, Color(0xFF111925))))
-            .clickableNoRipple { }
+            .clickableNoRipple(onClick)
             .padding(vertical = 14.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -29,6 +29,20 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.Vigil" />
 
+        <activity
+            android:name=".LockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:theme="@style/Theme.Vigil" />
+
+        <activity
+            android:name=".DeadModeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:theme="@style/Theme.Vigil" />
+
         <!-- Release builds ship with no launcher icon: the app is opened by the secret
              dial code or by a remote command. Debug builds keep the icon for testing. -->
         <activity-alias

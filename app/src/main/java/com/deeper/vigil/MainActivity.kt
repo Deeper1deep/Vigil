@@ -27,7 +27,15 @@ import com.deeper.vigil.ui.BottomNav
 import com.deeper.vigil.ui.ComingSoon
 import com.deeper.vigil.ui.ControlScreen
 import com.deeper.vigil.ui.HomeScreen
+import com.deeper.vigil.ui.LogScreen
 import com.deeper.vigil.ui.OnboardingScreen
+import com.deeper.vigil.ui.SettingsScreen
+import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.notify.AlertDispatcher
+import com.deeper.vigil.security.AdminActions
+import android.content.Intent
+import android.media.AudioManager
+import android.media.RingtoneManager
 import com.deeper.vigil.ui.theme.VigilColors
 import com.deeper.vigil.ui.theme.VigilTheme
 
@@ -76,11 +84,48 @@ private fun VigilApp() {
                         0 -> HomeScreen(
                             snapshot = snapshot,
                             onOpenSetup = { showOnboarding = true },
+                            onQuickAction = { index ->
+                                val settings = VigilSettings(context)
+                                when (index) {
+                                    0 -> {
+                                        val audio = context.getSystemService(AudioManager::class.java)
+                                        audio?.setStreamVolume(
+                                            AudioManager.STREAM_ALARM,
+                                            audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),
+                                            0,
+                                        )
+                                        runCatching {
+                                            RingtoneManager.getRingtone(
+                                                context,
+                                                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                                            )?.play()
+                                        }
+                                        AlertDispatcher.dispatch(context, "رنة من Vigil", "التليفون بيرن بأعلى صوت.", "انت")
+                                    }
+                                    1 -> {
+                                        settings.lockScreenArmed = true
+                                        AdminActions.lockNow(context)
+                                        context.startActivity(
+                                            Intent(context, LockActivity::class.java)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                    2 -> AlertDispatcher.dispatch(context, "طلب الموقع", "الموقع هيتبعت في المرحلة الجاية.", "انت")
+                                    else -> {
+                                        settings.deadMode = true
+                                        AdminActions.lockNow(context)
+                                        context.startActivity(
+                                            Intent(context, DeadModeActivity::class.java)
+                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        )
+                                    }
+                                }
+                            },
                         )
-                        3 -> ControlScreen()
                         1 -> ComingSoon("الموقع", "خريطة آخر موقع معروف، بتتبني في المرحلة الجاية.")
-                        2 -> ComingSoon("السجل", "كل حركة على التليفون بوقتها ومين عملها.")
-                        else -> ComingSoon("الإعدادات", "التوكن، الإيميل، وكود التطبيق.")
+                        2 -> LogScreen()
+                        3 -> ControlScreen()
+                        else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })
                     }
                 }
             }
