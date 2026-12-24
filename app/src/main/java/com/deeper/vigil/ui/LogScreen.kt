@@ -54,10 +54,14 @@ fun LogScreen() {
                         source = "owner_picker",
                     )
                     val result = EvidenceDelivery.deliverPending(context)
-                    if (result.delivered > 0) {
+                    val currentRecord = EvidenceStore(context).list().firstOrNull { it.id == record.id }
+                    if (currentRecord?.state == com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED) {
                         "اتحفظ الملف واترسل على قنوات الإرسال المفعّلة."
                     } else {
-                        "اتحفظ الملف بأمان على الجهاز. ${result.message ?: "الإرسال فشل، وهيفضل في قائمة الانتظار."}"
+                        val reason = currentRecord?.lastError?.takeIf { it.isNotBlank() }
+                            ?: result.message
+                            ?: "الإرسال لسه ما اكتملش، والملف هيفضل في قائمة الانتظار."
+                        "اتحفظ الملف بأمان على الجهاز. $reason"
                     }
                 }.getOrElse { "تعذر حفظ الملف: ${it.message ?: "خطأ غير معروف"}" }
                 Handler(Looper.getMainLooper()).post {
