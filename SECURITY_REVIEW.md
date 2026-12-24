@@ -24,7 +24,7 @@ This document records verified code changes and remaining work. It is not a clai
 - **Silent background service mode is not reliable on modern Android.** Background execution limits and OEM battery management can stop it. The visible foreground-service mode is more dependable but must show an Android notification; scheduled work can be delayed.
 - DeviceAdmin callbacks cover Android PIN/password/pattern authentication events exposed by the platform; biometric failures are not available through this API. Device Admin does not make a regular app uninstall-proof.
 - Gmail attachment limits are lower than the evidence store's 50 MB per-file limit. Large files may need Telegram delivery or a separate supported storage destination.
-- Ordinary alert retry is not yet a fully acknowledged per-destination queue: transient API failures are logged, but delivery can still be lost or duplicated around retries. Evidence delivery has per-destination progress; ordinary alerts need the same durable queue design.
+- Ordinary alert retry now persists failures and removes queued items only after at least one configured destination accepts them. It is still not fully per-destination: if one destination succeeds while another fails, the failed destination is not retried; a process crash after remote acceptance but before local removal can cause a duplicate.
 - A successful CI build does not replace device testing. Validate Android 8–15/16 behavior, Samsung background restrictions, permission denial, process death, reboot, offline retry, and real SMTP/Telegram delivery.
 
 ## Required validation before a production release
