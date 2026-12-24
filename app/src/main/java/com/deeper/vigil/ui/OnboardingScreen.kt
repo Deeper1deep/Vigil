@@ -164,7 +164,7 @@ fun OnboardingScreen(
                     subtitle = "يرن بأعلى صوت والتليفون صامت",
                     granted = snapshot.notificationPolicy,
                     icon = Icons.Filled.Notifications,
-                ) { context.startActivity(notificationPolicyIntent()) }
+                ) { context.startActivity(notificationPolicyIntent(context)) }
             }
         }
 

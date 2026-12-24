@@ -76,7 +76,17 @@ fun overlaySettingsIntent(context: Context): Intent =
 fun batterySettingsIntent(context: Context): Intent =
     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
 
-fun notificationPolicyIntent(): Intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+/**
+ * Opens the Do Not Disturb access page for this app on Android 11+, and the general
+ * list on older versions. The app only shows up in that list because the manifest
+ * declares ACCESS_NOTIFICATION_POLICY.
+ */
+fun notificationPolicyIntent(context: Context): Intent =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_DETAIL_SETTINGS, Uri.parse("package:${context.packageName}"))
+    } else {
+        Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+    }
 
 fun appDetailsIntent(context: Context): Intent =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
