@@ -43,3 +43,5 @@ yet.
 The launcher mark and the in-app mark are the owner's own artwork.
 
 SMS commands need the phone secret; remote wipe is Telegram only.
+
+The launcher icon is on after install; hiding it is a choice in Settings.
