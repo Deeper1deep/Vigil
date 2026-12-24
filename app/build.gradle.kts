@@ -7,7 +7,7 @@ plugins {
 }
 
 // Release signing material is supplied only by CI/local environment, never committed.
-val keystoreBase64 = System.getenv("VIGIL_KEYSTORE_B64").orEmpty().filterNot(Char::isWhitespace)
+val keystoreBase64 = System.getenv("VIGIL_KEYSTORE_B64").orEmpty().filterNot { it.isWhitespace() }
 val keystorePassword = System.getenv("VIGIL_KEYSTORE_PASSWORD").orEmpty()
 val keystoreAlias = System.getenv("VIGIL_KEY_ALIAS").orEmpty().ifEmpty { "vigil" }
 val releaseSigningConfigured = keystoreBase64.isNotBlank() && keystorePassword.isNotBlank()
