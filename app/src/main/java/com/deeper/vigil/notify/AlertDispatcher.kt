@@ -52,24 +52,43 @@ object AlertDispatcher {
                 addAll(contacts.telegramIds())
             }
         }
-        if (emailRecipients.isNotEmpty() && smtpUser.isNotEmpty()) {
-            executor.execute {
+        val token = settings.telegramBotToken
+        val telegramTargets = targets.distinct()
+        val hasEmailDestination = emailRecipients.isNotEmpty() &&
+            smtpUser.isNotEmpty() && smtpPassword.isNotEmpty()
+        if (!hasEmailDestination && telegramTargets.isEmpty()) return
+
+        val text = "$title\\n$detail"
+        executor.execute {
+            var deliveredAny = false
+            var failedAny = false
+
+            if (hasEmailDestination) {
                 runCatching {
                     EmailSender.send(smtpUser, smtpPassword, emailRecipients, emailSubject, emailBody)
+                }.onSuccess {
+                    deliveredAny = true
                 }.onFailure {
+                    failedAny = true
                     log.add(LogEntry(System.currentTimeMillis(), "الإيميل مابعتش", it.message.orEmpty(), smtpUser))
                 }
             }
-        }
 
-        if (targets.isEmpty() || settings.telegramBotToken.isEmpty()) return
+            if (token.isNotEmpty()) {
+                telegramTargets.forEach { chatId ->
+                    runCatching { sendTelegram(token, chatId, text) }
+                        .onSuccess { deliveredAny = true }
+                        .onFailure {
+                            failedAny = true
+                            log.add(LogEntry(System.currentTimeMillis(), "التنبيه مابعتش", it.message.orEmpty(), chatId))
+                        }
+                }
+            }
 
-        val token = settings.telegramBotToken
-        val text = "$title\n$detail"
-        executor.execute {
-            targets.distinct().forEach { chatId ->
-                runCatching { sendTelegram(token, chatId, text) }
-                    .onFailure { log.add(LogEntry(System.currentTimeMillis(), "التنبيه مابعتش", it.message.orEmpty(), chatId)) }
+            // Keep a durable retry only if every configured channel failed. This avoids
+            // repeatedly resending an alert to a channel that already accepted it.
+            if (!deliveredAny && failedAny) {
+                runCatching { PendingAlerts(context).add(title, detail) }
             }
         }
     }
@@ -85,9 +104,8 @@ object AlertDispatcher {
     fun flushQueue(context: Context) {
         if (!isOnline(context)) return
         val pending = PendingAlerts(context)
-        val items = pending.list()
+        val items = pending.takeAll()
         if (items.isEmpty()) return
-        pending.clear()
         items.forEach { item -> dispatch(context, item.title, item.detail, "التليفون (متأخر)") }
     }
 
