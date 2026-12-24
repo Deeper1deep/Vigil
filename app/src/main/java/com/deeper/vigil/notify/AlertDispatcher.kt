@@ -25,7 +25,17 @@ object AlertDispatcher {
         EventLog(appContext).add(LogEntry(System.currentTimeMillis(), title, detail, actor))
 
         if (!isOnline(appContext)) {
-            PendingAlerts(appContext).add(title, detail)
+            runCatching { PendingAlerts(appContext).add(title, detail) }
+                .onFailure {
+                    log.add(
+                        LogEntry(
+                            System.currentTimeMillis(),
+                            "تعذر حفظ التنبيه المعلق",
+                            "لم يتمكن Vigil من حفظ التنبيه محليًا؛ تحقق من مساحة التخزين.",
+                            actor,
+                        )
+                    )
+                }
             return
         }
 
