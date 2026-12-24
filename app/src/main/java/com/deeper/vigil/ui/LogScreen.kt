@@ -54,6 +54,7 @@ fun LogScreen() {
                         source = "owner_picker",
                     )
                     val result = EvidenceDelivery.deliverPending(context)
+                    com.deeper.vigil.evidence.EvidenceDeliveryScheduler.enqueueNow(context)
                     val currentRecord = EvidenceStore(context).list().firstOrNull { it.id == record.id }
                     if (currentRecord?.state == com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED) {
                         "اتحفظ الملف واترسل على قنوات الإرسال المفعّلة."
