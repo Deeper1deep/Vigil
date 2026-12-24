@@ -327,7 +327,7 @@ class VigilService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiping the app away must not stop the protection.
+        // Best-effort restart request. Android may reject background service starts here.
         val restart = Intent(applicationContext, VigilService::class.java)
         runCatching {
             startService(restart)
