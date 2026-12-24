@@ -56,7 +56,11 @@ object AlertDispatcher {
         val telegramTargets = targets.distinct()
         val hasEmailDestination = emailRecipients.isNotEmpty() &&
             smtpUser.isNotEmpty() && smtpPassword.isNotEmpty()
-        if (!hasEmailDestination && telegramTargets.isEmpty()) return
+        if (!hasEmailDestination && telegramTargets.isEmpty()) {
+            // Keep the alert until an owner destination is configured.
+            PendingAlerts(context).add(title, detail)
+            return
+        }
 
         val text = "$title\n$detail"
         executor.execute {
