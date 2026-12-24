@@ -1,12 +1,20 @@
 package com.deeper.vigil.notify
 
 import android.util.Base64
+import java.io.File
 import java.net.Socket
+import java.util.UUID
 import javax.net.ssl.SSLSocketFactory
 
+data class EmailAttachment(
+    val file: File,
+    val mimeType: String,
+    val fileName: String = file.name,
+)
+
 /**
- * Minimal SMTP over TLS, enough to send an alert through Gmail with an app password.
- * Runs on a background thread; throws on any non-success reply so the caller can log it.
+ * Minimal SMTP over TLS for Gmail app passwords.
+ * Attachments are streamed in small Base64 chunks so large evidence files are not loaded in RAM.
  */
 object EmailSender {
 
@@ -14,10 +22,36 @@ object EmailSender {
     private const val PORT = 465
 
     fun send(from: String, appPassword: String, recipients: List<String>, subject: String, body: String) {
+        sendInternal(from, appPassword, recipients, subject, body, null)
+    }
+
+    fun sendWithAttachment(
+        from: String,
+        appPassword: String,
+        recipients: List<String>,
+        subject: String,
+        body: String,
+        attachment: EmailAttachment,
+    ) {
+        require(attachment.file.isFile) { "Attachment file does not exist" }
+        sendInternal(from, appPassword, recipients, subject, body, attachment)
+    }
+
+    private fun sendInternal(
+        from: String,
+        appPassword: String,
+        recipients: List<String>,
+        subject: String,
+        body: String,
+        attachment: EmailAttachment?,
+    ) {
         if (from.isEmpty() || appPassword.isEmpty() || recipients.isEmpty()) return
 
+        val safeFrom = headerSafe(from)
+        val safeRecipients = recipients.map(::headerSafe).distinct()
+        val safeSubject = headerSafe(subject)
         val socket: Socket = SSLSocketFactory.getDefault().createSocket(HOST, PORT)
-        socket.soTimeout = 25_000
+        socket.soTimeout = 90_000
         socket.use { s ->
             val reader = s.getInputStream().bufferedReader()
             val writer = s.getOutputStream().bufferedWriter()
@@ -25,7 +59,6 @@ object EmailSender {
             fun readReply(): String {
                 val first = reader.readLine() ?: error("smtp closed")
                 var line = first
-                // Multi-line replies continue while the 4th character is a dash.
                 while (line.length >= 4 && line[3] == '-') {
                     line = reader.readLine() ?: break
                 }
@@ -47,42 +80,83 @@ object EmailSender {
             expect("250")
             command("AUTH LOGIN")
             expect("334")
-            command(Base64.encodeToString(from.toByteArray(), Base64.NO_WRAP))
+            command(Base64.encodeToString(safeFrom.toByteArray(), Base64.NO_WRAP))
             expect("334")
             command(Base64.encodeToString(appPassword.toByteArray(), Base64.NO_WRAP))
             expect("235")
 
-            command("MAIL FROM:<$from>")
+            command("MAIL FROM:<$safeFrom>")
             expect("250")
-            recipients.distinct().forEach { recipient ->
+            safeRecipients.forEach { recipient ->
                 command("RCPT TO:<$recipient>")
                 expect("250")
             }
 
             command("DATA")
             expect("354")
-            val message = buildString {
-                append("From: Vigil <").append(from).append(">\r\n")
-                append("To: ").append(recipients.distinct().joinToString(", ")).append("\r\n")
-                append("Subject: ").append(encodeSubject(subject)).append("\r\n")
-                append("MIME-Version: 1.0\r\n")
-                append("Content-Type: text/plain; charset=UTF-8\r\n")
-                append("Content-Transfer-Encoding: 8bit\r\n")
-                append("\r\n")
-                append(body)
-                append("\r\n.\r\n")
+
+            if (attachment == null) {
+                writer.write(buildString {
+                    append("From: Vigil <$safeFrom>\r\n")
+                    append("To: ").append(safeRecipients.joinToString(", ")).append("\r\n")
+                    append("Subject: ").append(encodeSubject(safeSubject)).append("\r\n")
+                    append("MIME-Version: 1.0\r\n")
+                    append("Content-Type: text/plain; charset=UTF-8\r\n")
+                    append("Content-Transfer-Encoding: base64\r\n\r\n")
+                })
+                writeBase64(body.toByteArray(Charsets.UTF_8), writer)
+            } else {
+                val boundary = "Vigil_${UUID.randomUUID().toString().replace("-", "")}"
+                writer.write("From: Vigil <$safeFrom>\r\n")
+                writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
+                writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
+                writer.write("MIME-Version: 1.0\r\n")
+                writer.write("Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n\r\n")
+                writer.write("--$boundary\r\n")
+                writer.write("Content-Type: text/plain; charset=UTF-8\r\n")
+                writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                writeBase64(body.toByteArray(Charsets.UTF_8), writer)
+                writer.write("\r\n--$boundary\r\n")
+                writer.write("Content-Type: ${attachment.mimeType}; name=\"${safeFileName(attachment.fileName)}\"\r\n")
+                writer.write("Content-Disposition: attachment; filename=\"${safeFileName(attachment.fileName)}\"\r\n")
+                writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                attachment.file.inputStream().buffered().use { input ->
+                    val buffer = ByteArray(57)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        writer.write(Base64.encodeToString(buffer.copyOf(count), Base64.NO_WRAP))
+                        writer.write("\r\n")
+                    }
+                }
+                writer.write("\r\n--$boundary--\r\n")
             }
-            writer.write(message)
+
+            writer.write(".\r\n")
             writer.flush()
             expect("250")
             command("QUIT")
         }
     }
 
-    /** Arabic subjects need an encoded word; ASCII passes through untouched. */
+    private fun writeBase64(bytes: ByteArray, writer: java.io.BufferedWriter) {
+        var offset = 0
+        while (offset < bytes.size) {
+            val count = minOf(57, bytes.size - offset)
+            writer.write(Base64.encodeToString(bytes.copyOfRange(offset, offset + count), Base64.NO_WRAP))
+            writer.write("\r\n")
+            offset += count
+        }
+    }
+
+    private fun headerSafe(value: String): String =
+        value.replace("\r", " ").replace("\n", " ").trim()
+
+    private fun safeFileName(value: String): String =
+        File(value).name.replace("\"", "_").replace("\r", "_").replace("\n", "_")
+
     private fun encodeSubject(subject: String): String {
-        val ascii = subject.all { it.code < 128 }
-        if (ascii) return subject
+        if (subject.all { it.code < 128 }) return subject
         val encoded = Base64.encodeToString(subject.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         return "=?UTF-8?B?$encoded?="
     }
