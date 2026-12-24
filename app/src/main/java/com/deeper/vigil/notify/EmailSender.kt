@@ -168,6 +168,9 @@ object EmailSender {
         return address
     }
 
+    private fun headerSafe(value: String): String =
+        value.replace("\r", " ").replace("\n", " ").trim()
+
     private fun safeFileName(value: String): String =
         File(value).name.replace("\"", "_").replace("\r", "_").replace("\n", "_")
 
