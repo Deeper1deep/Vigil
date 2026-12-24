@@ -139,7 +139,8 @@ class TelegramBot(private val context: Context, private val token: String) {
     private fun getUpdates(offset: Long, timeoutSeconds: Int = 25): List<Update> {
         val body = get(
             "https://api.telegram.org/bot$token/getUpdates?timeout=$timeoutSeconds&offset=$offset",
-            readTimeoutMs = if (timeoutSeconds == 0) 10_000 else 35_000,
+            connectTimeoutMs = if (timeoutSeconds == 0) 5_000 else 10_000,
+            readTimeoutMs = if (timeoutSeconds == 0) 5_000 else 35_000,
         )
         val root = JSONObject(body)
         if (!root.optBoolean("ok")) error("telegram not ok")
@@ -191,10 +192,14 @@ class TelegramBot(private val context: Context, private val token: String) {
         }
     }
 
-    private fun get(url: String, readTimeoutMs: Int = 35_000): String {
+    private fun get(
+        url: String,
+        connectTimeoutMs: Int = 10_000,
+        readTimeoutMs: Int = 35_000,
+    ): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 10_000
+            connectTimeout = connectTimeoutMs
             readTimeout = readTimeoutMs
         }
         return try {
