@@ -22,8 +22,8 @@ import com.deeper.vigil.notify.AlertDispatcher
 import com.deeper.vigil.security.AdminActions
 
 /**
- * Keeps the phone protected while the screen is off: runs the bot, watches the SIM,
- * and survives a reboot. Android requires the small notification; it can't be hidden.
+ * Provides best-effort background bot/SIM monitoring. Actual uptime depends on Android and OEM
+ * execution policies; foreground mode requires a visible notification.
  */
 class VigilService : Service() {
 
