@@ -41,3 +41,5 @@ screen are in place; the audit fixes and the release build are being finished. N
 yet.
 
 The launcher mark and the in-app mark are the owner's own artwork.
+
+SMS commands need the phone secret; remote wipe is Telegram only.
