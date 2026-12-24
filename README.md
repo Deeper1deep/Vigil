@@ -40,4 +40,4 @@ In progress. Remote commands, the lock screen, dead mode, alerts, trusted contac
 screen are in place; the audit fixes and the release build are being finished. Nothing is published
 yet.
 
-Built and signed by CI; the release APK is produced by the workflow, not by hand.
+The launcher mark and the in-app mark are the owner's own artwork.
