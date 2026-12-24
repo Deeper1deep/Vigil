@@ -55,8 +55,8 @@ object EmailSender {
         val rawSocket = Socket()
         try {
             rawSocket.connect(InetSocketAddress(HOST, PORT), 15_000)
-            val socket = SSLSocketFactory.getDefault()
-                .createSocket(rawSocket, HOST, PORT, true) as SSLSocket
+            val sslSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val socket = sslSocketFactory.createSocket(rawSocket, HOST, PORT, true) as SSLSocket
             socket.use { s ->
                 // SSLSocket does not guarantee hostname verification unless endpoint identification
                 // is explicitly enabled. Validate the certificate against smtp.gmail.com.
