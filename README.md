@@ -47,3 +47,7 @@ SMS commands need the phone secret; remote wipe is Telegram only.
 The launcher icon is on after install; hiding it is a choice in Settings.
 
 Android 13+ blocks SMS for sideloaded apps until restricted settings are allowed; the app says so and links to its own page.
+
+The Telegram card says which part is missing: no token, no network, token rejected, or waiting for the first message from the owner.
+
+Ring plays a real sound now, falls back to a generated tone, and the reply reports the alarm volume and the DND state.
