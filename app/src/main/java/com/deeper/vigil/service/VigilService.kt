@@ -183,6 +183,9 @@ class VigilService : Service() {
         ticker = Thread({
             while (true) {
                 runCatching { AlertDispatcher.flushQueue(this) }
+                // Evidence selected by the owner stays private and queued until Telegram is
+                // reachable; retry it alongside ordinary alerts after connectivity returns.
+                runCatching { com.deeper.vigil.evidence.EvidenceDelivery.deliverPending(this) }
                 runCatching { Thread.sleep(120_000) }
             }
         }, "vigil-flush").apply {
