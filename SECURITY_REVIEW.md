@@ -12,7 +12,7 @@ This document records verified code changes and remaining work. It is not a clai
 - SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted, TLS hostname verification is explicitly enabled, and attachment filenames are restricted to safe characters.
 - Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
 - Release APKs are never signed with the debug key. If release signing secrets are absent, the release artifact is unsigned and CI labels it accordingly; partial signing configuration fails the build.
-- The evidence retry thread is stopped when its service is destroyed; Telegram polling workers are interruptible and process errors without logging command arguments.
+- The evidence retry thread is stopped when its service is destroyed; Telegram polling workers are interruptible and process errors without logging command arguments. WorkManager now provides a persisted network-constrained retry path across process death/reboot, with serialized evidence delivery to avoid competing service/worker uploads.
 - Failed/invalid SMS and Telegram command contents are redacted from security logs; the custom lock screen no longer claims that five failed attempts lock the Android device itself.
 - Existing protections retained: app components are non-exported where possible, exported system receivers are permission/protected-broadcast constrained, cleartext traffic is disabled, Android backup/device transfer are excluded, and evidence is stored in app-private storage.
 
