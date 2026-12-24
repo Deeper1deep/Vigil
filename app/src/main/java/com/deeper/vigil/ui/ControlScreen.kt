@@ -40,10 +40,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.deeper.vigil.data.BackupTarget
 import com.deeper.vigil.data.ContactChannel
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.TrustedContact
 import com.deeper.vigil.data.TrustedContacts
+import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.ui.theme.VigilColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,10 +67,12 @@ fun ControlScreen() {
     val context = LocalContext.current
     val store = remember { TrustedContacts(context) }
     val log = remember { EventLog(context) }
+    val settings = remember { VigilSettings(context) }
 
     var contacts by remember { mutableStateOf(store.list()) }
     var recent by remember { mutableStateOf(log.list().take(3)) }
     var showAdd by remember { mutableStateOf(false) }
+    var backup by remember { mutableStateOf(settings.backupTarget) }
 
     Column(
         Modifier
@@ -155,6 +159,42 @@ fun ControlScreen() {
                     Icon(Icons.Filled.Add, contentDescription = null, tint = VigilColors.Primary, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("إضافة شخص", color = VigilColors.Primary, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle(
+                    "نسخة الصور",
+                    when (backup) {
+                        BackupTarget.OFF -> "مقفولة"
+                        BackupTarget.TELEGRAM -> "تليجرام"
+                        BackupTarget.DRIVE -> "درايف"
+                        BackupTarget.BOTH -> "الاتنين"
+                    },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "الصور بتترفع لوحدها. تليجرام جاهز على طول، وجوجل درايف محتاج تسجيل دخول بحسابك مرة واحدة.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OptionChip("تليجرام", backup == BackupTarget.TELEGRAM) {
+                        settings.backupTarget = BackupTarget.TELEGRAM; backup = BackupTarget.TELEGRAM
+                    }
+                    OptionChip("درايف", backup == BackupTarget.DRIVE) {
+                        settings.backupTarget = BackupTarget.DRIVE; backup = BackupTarget.DRIVE
+                    }
+                    OptionChip("الاتنين", backup == BackupTarget.BOTH) {
+                        settings.backupTarget = BackupTarget.BOTH; backup = BackupTarget.BOTH
+                    }
+                    OptionChip("مقفول", backup == BackupTarget.OFF) {
+                        settings.backupTarget = BackupTarget.OFF; backup = BackupTarget.OFF
+                    }
                 }
             }
         }
@@ -314,4 +354,18 @@ private fun AddContactDialog(onDismiss: () -> Unit, onAdd: (String, String) -> U
             TextButton(onClick = onDismiss) { Text("إلغاء") }
         },
     )
+}
+
+@Composable
+private fun OptionChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val tone = if (selected) VigilColors.Primary else VigilColors.TextSecondary
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) VigilColors.Primary.copy(alpha = 0.14f) else VigilColors.Surface2)
+            .clickableNoRipple(onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    ) {
+        Text(label, color = tone, style = MaterialTheme.typography.labelSmall)
+    }
 }
