@@ -51,7 +51,7 @@ class VigilService : Service() {
     private fun startForegroundSafely() {
         val notification = buildNotification()
         val locationOk = com.deeper.vigil.security.hasFineLocation(this) &&
-            runCatching { getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled }
+            runCatching { getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled == true }
                 .getOrDefault(false)
         val types = if (locationOk) {
             android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
