@@ -207,7 +207,7 @@ fun LockScreen(
             when {
                 codeHash.isEmpty() -> "الكود مش متظبط — ظبطه من الإعدادات"
                 System.currentTimeMillis() < lockedUntil -> message
-                else -> message.ifEmpty { "بعد $MAX_ATTEMPTS محاولات التليفون هيتقفل خلاص" }
+                else -> message.ifEmpty { "بعد $MAX_ATTEMPTS محاولات هيتوقف إدخال الكود مؤقتًا" }
             },
             color = VigilColors.Bad,
             style = MaterialTheme.typography.bodySmall,
