@@ -68,6 +68,8 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var hidden by remember { mutableStateOf(LauncherControl.isHidden(context)) }
     var iconNote by remember { mutableStateOf("") }
     val smsReady = hasSms(context)
+    val smsSecret = remember { settings.smsSecret }
+    val smsSecureReady = settings.secureStorageAvailable && smsSecret.isNotBlank() && smsSecret != "غير متاح"
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
     var mode by remember { mutableStateOf(settings.serviceMode) }
 
@@ -189,12 +191,12 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
                 Spacer(Modifier.height(14.dp))
-                SectionTitle("أوامر الرسائل", if (smsReady && settings.secureStorageAvailable) "شغالة" else "متوقفة")
+                SectionTitle("أوامر الرسائل", if (smsReady && smsSecureReady) "شغالة" else "متوقفة")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (smsReady && settings.secureStorageAvailable) {
-                        "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${settings.smsSecret} lock"
-                    } else if (!settings.secureStorageAvailable) {
+                    if (smsReady && smsSecureReady) {
+                        "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${smsSecret} lock"
+                    } else if (!smsSecureReady) {
                         "أوامر الرسائل متوقفة لأن التخزين المشفر غير متاح. لن يتم استخدام سر غير محمي."
                     } else {
                         "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اضغط الزر تحت واسمح بالرسائل من صفحة التطبيق."
@@ -202,7 +204,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (!smsReady && settings.secureStorageAvailable) {
+                if (!smsReady && smsSecureReady) {
                     Spacer(Modifier.height(8.dp))
                     PrimaryButton(text = "افتح صلاحيات التطبيق", onClick = {
                         context.startActivity(appDetailsIntent(context))
