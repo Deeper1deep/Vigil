@@ -19,13 +19,13 @@ class EventLog(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("vigil_log", Context.MODE_PRIVATE)
 
-    fun add(entry: LogEntry) {
+    fun add(entry: LogEntry) = synchronized(LOCK) {
         val items = list().toMutableList()
         items.add(0, entry)
         save(items.take(MAX_ENTRIES))
     }
 
-    fun list(): List<LogEntry> {
+    fun list(): List<LogEntry> = synchronized(LOCK) {
         val raw = prefs.getString(KEY_LOG, "[]").orEmpty()
         val out = mutableListOf<LogEntry>()
         runCatching {
@@ -40,7 +40,7 @@ class EventLog(context: Context) {
                 )
             }
         }
-        return out
+        out
     }
 
     private fun save(items: List<LogEntry>) {
@@ -58,6 +58,7 @@ class EventLog(context: Context) {
     }
 
     private companion object {
+        val LOCK = Any()
         const val KEY_LOG = "entries"
         const val MAX_ENTRIES = 500
     }
