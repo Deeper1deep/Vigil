@@ -51,6 +51,17 @@ class SmsCommandReceiver : BroadcastReceiver() {
             return
         }
         val secret = settings.smsSecret
+        if (!settings.secureStorageAvailable || secret.isBlank() || secret == "غير متاح") {
+            log.add(
+                LogEntry(
+                    System.currentTimeMillis(),
+                    "أوامر الرسائل متوقفة",
+                    "تعذر قراءة سر SMS من التخزين المشفر؛ تم رفض جميع الأوامر.",
+                    "التليفون",
+                )
+            )
+            return
+        }
 
         messages.forEach { message ->
             val body = message.messageBody.orEmpty().trim()
