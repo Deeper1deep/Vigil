@@ -22,7 +22,8 @@ object AlertDispatcher {
 
     fun dispatch(context: Context, title: String, detail: String, actor: String = "التليفون") {
         val appContext = context.applicationContext
-        EventLog(appContext).add(LogEntry(System.currentTimeMillis(), title, detail, actor))
+        val log = EventLog(appContext)
+        log.add(LogEntry(System.currentTimeMillis(), title, detail, actor))
 
         if (!isOnline(appContext)) {
             runCatching { PendingAlerts(appContext).add(title, detail) }
