@@ -58,7 +58,7 @@ object AlertDispatcher {
             smtpUser.isNotEmpty() && smtpPassword.isNotEmpty()
         if (!hasEmailDestination && telegramTargets.isEmpty()) return
 
-        val text = "$title\\n$detail"
+        val text = "$title\n$detail"
         executor.execute {
             var deliveredAny = false
             var failedAny = false
