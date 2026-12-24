@@ -107,7 +107,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(12.dp))
-                PrimaryButton("حفظ") {
+                PrimaryButton(text = "حفظ", onClick = {
                     settings.lockCode = lockCode
                     settings.ownerPhone = phone
                     settings.rewardText = reward
@@ -115,7 +115,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     settings.alertEmail = email
                     if (token.isNotEmpty()) VigilService.start(context)
                     saved = true
-                }
+                })
                 if (saved) {
                     Spacer(Modifier.height(8.dp))
                     Text("اتحفظ", color = VigilColors.Ok, style = MaterialTheme.typography.bodySmall)

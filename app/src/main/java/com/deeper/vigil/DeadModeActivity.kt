@@ -45,7 +45,7 @@ class DeadModeActivity : ComponentActivity() {
         setContent {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 DeadScreen(onExit = {
-                    VigilSettings(this).deadMode = false
+                    VigilSettings(this@DeadModeActivity).deadMode = false
                     finish()
                 })
             }
