@@ -23,11 +23,21 @@ class HeartbeatReceiver : BroadcastReceiver() {
         val settings = VigilSettings(context)
         if (!settings.hasLockCode) return
         if (settings.serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
-            // No service in this mode: take one pass at Telegram here, so commands arrive within
-            // the heartbeat interval instead of never.
+            // No service in this mode: perform one short Telegram poll off the receiver's main
+            // thread. pollOnce uses timeout=0 so this does not hold a broadcast for a long poll.
             val token = settings.telegramBotToken
             if (token.isNotEmpty()) {
-                runCatching { com.deeper.vigil.net.TelegramBot(context, token).pollOnce() }
+                val pendingResult = goAsync()
+                Thread({
+                    try {
+                        runCatching { com.deeper.vigil.net.TelegramBot(context, token).pollOnce() }
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }, "vigil-scheduled-poll").apply {
+                    isDaemon = true
+                    start()
+                }
             }
             return
         }
