@@ -55,3 +55,5 @@ Ring plays a real sound now, falls back to a generated tone, and the reply repor
 Settings shows a diagnostics report of every dependency, and /diag returns the same text.
 
 Dead mode returns when the phone is taken away from it, and the code pad hides behind three taps on an inert lock icon.
+
+/loc starts a live session (a fresh fix every 30 seconds for 15 minutes) and /loc stop ends it; /net posts the airplane-mode and mobile-data shortcuts because Android does not let an ordinary app flip them.
