@@ -2,6 +2,8 @@ package com.deeper.vigil.notify
 
 import android.util.Base64
 import java.io.File
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.UUID
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -50,16 +52,21 @@ object EmailSender {
         require(recipients.isNotEmpty()) { "At least one email recipient is required" }
         val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
         val safeSubject = headerSafe(subject)
-        val socket = SSLSocketFactory.getDefault().createSocket(HOST, PORT) as SSLSocket
-        socket.use { s ->
-            // SSLSocket does not guarantee hostname verification unless endpoint identification
-            // is explicitly enabled. Validate the certificate against smtp.gmail.com.
-            s.sslParameters = s.sslParameters.apply {
-                endpointIdentificationAlgorithm = "HTTPS"
-            }
-            s.soTimeout = 90_000
-            s.startHandshake()
-            val reader = s.getInputStream().bufferedReader()
+        val rawSocket = Socket()
+        try {
+            rawSocket.connect(InetSocketAddress(HOST, PORT), 15_000)
+            val socket = SSLSocketFactory.getDefault()
+                .createSocket(rawSocket, HOST, PORT, true) as SSLSocket
+            socket.use { s ->
+                // SSLSocket does not guarantee hostname verification unless endpoint identification
+                // is explicitly enabled. Validate the certificate against smtp.gmail.com.
+                s.sslParameters = s.sslParameters.apply {
+                    endpointIdentificationAlgorithm = "HTTPS"
+                }
+                s.soTimeout = 15_000
+                s.startHandshake()
+                s.soTimeout = 90_000
+                val reader = s.getInputStream().bufferedReader()
             val writer = s.getOutputStream().bufferedWriter()
 
             fun readReply(): String {
@@ -149,6 +156,10 @@ object EmailSender {
             writer.flush()
             expect("250")
             command("QUIT")
+            }
+        } catch (error: Exception) {
+            runCatching { rawSocket.close() }
+            throw error
         }
     }
 
