@@ -51,11 +51,11 @@
             android:launchMode="singleInstance"
             android:theme="@style/Theme.Vigil" />
 
-        <!-- Release builds ship with no launcher icon: the app is opened by the secret
-             dial code or by a remote command. Debug builds keep the icon for testing. -->
+        <!-- Always enabled at install time. A fresh install with no icon has no way in at all,
+             so hiding is a runtime choice the owner makes, never a build default. -->
         <activity-alias
             android:name=".DevLauncher"
-            android:enabled="${devLauncher}"
+            android:enabled="true"
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/app_name"

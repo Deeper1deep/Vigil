@@ -47,6 +47,9 @@ import com.deeper.vigil.ui.theme.VigilTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Every start reconciles the icon with the saved choice, so an update or a crash can never
+        // leave the phone with no icon and no way back in.
+        com.deeper.vigil.security.LauncherControl.apply(this)
         setContent {
             VigilTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {

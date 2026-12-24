@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
+import com.deeper.vigil.security.LauncherControl
 import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.security.requestDeviceAdminIntent
 import com.deeper.vigil.service.VigilService
@@ -51,6 +52,8 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var wipeCode by remember { mutableStateOf("") }
     var hasWipe by remember { mutableStateOf(settings.hasWipeCode) }
     var error by remember { mutableStateOf("") }
+    var hidden by remember { mutableStateOf(LauncherControl.isHidden(context)) }
+    var iconNote by remember { mutableStateOf("") }
 
     Column(
         Modifier
@@ -158,6 +161,36 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
+                SectionTitle("أيقونة التطبيق", if (hidden) "مخفية" else "ظاهرة")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (hidden) {
+                        "الأيقونة مخفية. طريقة الرجوع: افتح لوحة الاتصال واكتب *#*#84445#*#*"
+                    } else {
+                        "لو خفيت الأيقونة، مش هتلاقي التطبيق في الشاشة. الرجوع: *#*#84445#*#*"
+                    },
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(
+                    text = if (hidden) "إظهار الأيقونة" else "إخفاء الأيقونة",
+                    onClick = {
+                        val wanted = !hidden
+                        val done = LauncherControl.setHidden(context, wanted)
+                        if (done) {
+                            hidden = wanted
+                            iconNote = if (wanted) "اتخفت. الرجوع بالكود *#*#84445#*#*" else "رجعت ظاهرة"
+                        } else {
+                            iconNote = "لازم تحدد كود القفل الأول قبل ما تخفي الأيقونة."
+                        }
+                    },
+                )
+                if (iconNote.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(iconNote, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
                 Spacer(Modifier.height(14.dp))
                 SectionTitle("أوامر الرسائل", "سر التليفون")
                 Spacer(Modifier.height(6.dp))

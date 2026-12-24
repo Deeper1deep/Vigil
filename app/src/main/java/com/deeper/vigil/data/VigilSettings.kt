@@ -66,6 +66,11 @@ class VigilSettings(context: Context) {
         get() = prefs.getString(KEY_SIM, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_SIM, value.trim()).apply()
 
+    /** True only when the owner chose to hide the launcher icon. Never a build default. */
+    var hideLauncher: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_LAUNCHER, false)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_LAUNCHER, value).apply()
+
     var deadMode: Boolean
         get() = prefs.getBoolean(KEY_DEAD, false)
         set(value) = prefs.edit().putBoolean(KEY_DEAD, value).apply()
@@ -150,6 +155,7 @@ class VigilSettings(context: Context) {
         const val KEY_OWNER_PHONE = "owner_phone"
         const val KEY_REWARD = "reward_text"
         const val KEY_SIM = "last_sim_name"
+        const val KEY_HIDE_LAUNCHER = "hide_launcher"
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"
     }
