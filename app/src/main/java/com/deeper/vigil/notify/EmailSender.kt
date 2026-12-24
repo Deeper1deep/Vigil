@@ -50,16 +50,15 @@ object EmailSender {
         require(recipients.isNotEmpty()) { "At least one email recipient is required" }
         val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
         val safeSubject = headerSafe(subject)
-        val socket = (SSLSocketFactory.getDefault().createSocket(HOST, PORT) as SSLSocket).apply {
+        val socket = SSLSocketFactory.getDefault().createSocket(HOST, PORT) as SSLSocket
+        socket.use { s ->
             // SSLSocket does not guarantee hostname verification unless endpoint identification
             // is explicitly enabled. Validate the certificate against smtp.gmail.com.
-            sslParameters = sslParameters.apply {
+            s.sslParameters = s.sslParameters.apply {
                 endpointIdentificationAlgorithm = "HTTPS"
             }
-            soTimeout = 90_000
-            startHandshake()
-        }
-        socket.use { s ->
+            s.soTimeout = 90_000
+            s.startHandshake()
             val reader = s.getInputStream().bufferedReader()
             val writer = s.getOutputStream().bufferedWriter()
 
