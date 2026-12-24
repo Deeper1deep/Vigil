@@ -39,3 +39,5 @@ so plainly where Android does not allow something.
 In progress. Remote commands, the lock screen, dead mode, alerts, trusted contacts and the settings
 screen are in place; the audit fixes and the release build are being finished. Nothing is published
 yet.
+
+Built and signed by CI; the release APK is produced by the workflow, not by hand.
