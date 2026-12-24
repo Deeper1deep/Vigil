@@ -99,7 +99,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
                 log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر مكررة", "تم رفض إعادة تنفيذ نفس رسالة SMS.", sender))
                 return@forEach
             }
-            val updatedSeen = (seen + fingerprint).takeLast(MAX_SEEN_MESSAGES).toSet()
+            val updatedSeen = (seen + fingerprint).toList().takeLast(MAX_SEEN_MESSAGES).toSet()
             if (!replayPrefs.edit().putStringSet(KEY_SEEN, updatedSeen).commit()) {
                 log.add(LogEntry(System.currentTimeMillis(), "تعذر حفظ حماية إعادة الرسائل", "تم رفض الأمر لأن سجل منع التكرار لم يُحفظ.", sender))
                 return@forEach
