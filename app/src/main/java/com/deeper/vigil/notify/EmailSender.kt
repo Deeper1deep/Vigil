@@ -4,6 +4,7 @@ import android.util.Base64
 import java.io.File
 import java.net.Socket
 import java.util.UUID
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 data class EmailAttachment(
@@ -50,8 +51,15 @@ object EmailSender {
         require(recipients.isNotEmpty()) { "At least one email recipient is required" }
         val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
         val safeSubject = headerSafe(subject)
-        val socket: Socket = SSLSocketFactory.getDefault().createSocket(HOST, PORT)
-        socket.soTimeout = 90_000
+        val socket = (SSLSocketFactory.getDefault().createSocket(HOST, PORT) as SSLSocket).apply {
+            // SSLSocket does not guarantee hostname verification unless endpoint identification
+            // is explicitly enabled. Validate the certificate against smtp.gmail.com.
+            sslParameters = sslParameters.apply {
+                endpointIdentificationAlgorithm = "HTTPS"
+            }
+            soTimeout = 90_000
+            startHandshake()
+        }
         socket.use { s ->
             val reader = s.getInputStream().bufferedReader()
             val writer = s.getOutputStream().bufferedWriter()
