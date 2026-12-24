@@ -67,95 +67,95 @@ object EmailSender {
                 s.startHandshake()
                 s.soTimeout = 90_000
                 val reader = s.getInputStream().bufferedReader()
-            val writer = s.getOutputStream().bufferedWriter()
-
-            fun readReply(): String {
-                val first = reader.readLine() ?: error("smtp closed")
-                var line = first
-                while (line.length >= 4 && line[3] == '-') {
-                    line = reader.readLine() ?: break
+                val writer = s.getOutputStream().bufferedWriter()
+    
+                fun readReply(): String {
+                    val first = reader.readLine() ?: error("smtp closed")
+                    var line = first
+                    while (line.length >= 4 && line[3] == '-') {
+                        line = reader.readLine() ?: break
+                    }
+                    return first
                 }
-                return first
-            }
-
-            fun expect(code: String) {
-                val reply = readReply()
-                if (!reply.startsWith(code)) error("smtp expected $code, got $reply")
-            }
-
-            fun expectOneOf(vararg codes: String) {
-                val reply = readReply()
-                if (codes.none(reply::startsWith)) {
-                    error("smtp expected one of ${codes.joinToString(" or ")}, got $reply")
+    
+                fun expect(code: String) {
+                    val reply = readReply()
+                    if (!reply.startsWith(code)) error("smtp expected $code, got $reply")
                 }
-            }
-
-            fun command(line: String) {
-                writer.write(line + "\r\n")
-                writer.flush()
-            }
-
-            expect("220")
-            command("EHLO vigil")
-            expect("250")
-            command("AUTH LOGIN")
-            expect("334")
-            command(Base64.encodeToString(safeFrom.toByteArray(), Base64.NO_WRAP))
-            expect("334")
-            command(Base64.encodeToString(appPassword.toByteArray(), Base64.NO_WRAP))
-            expect("235")
-
-            command("MAIL FROM:<$safeFrom>")
-            expect("250")
-            safeRecipients.forEach { recipient ->
-                command("RCPT TO:<$recipient>")
-                expectOneOf("250", "251")
-            }
-
-            command("DATA")
-            expect("354")
-
-            if (attachment == null) {
-                writer.write(buildString {
-                    append("From: Vigil <$safeFrom>\r\n")
-                    append("To: ").append(safeRecipients.joinToString(", ")).append("\r\n")
-                    append("Subject: ").append(encodeSubject(safeSubject)).append("\r\n")
-                    append("MIME-Version: 1.0\r\n")
-                    append("Content-Type: text/plain; charset=UTF-8\r\n")
-                    append("Content-Transfer-Encoding: base64\r\n\r\n")
-                })
-                writeBase64(body.toByteArray(Charsets.UTF_8), writer)
-            } else {
-                val boundary = "Vigil_${UUID.randomUUID().toString().replace("-", "")}"
-                writer.write("From: Vigil <$safeFrom>\r\n")
-                writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
-                writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
-                writer.write("MIME-Version: 1.0\r\n")
-                writer.write("Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n\r\n")
-                writer.write("--$boundary\r\n")
-                writer.write("Content-Type: text/plain; charset=UTF-8\r\n")
-                writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
-                writeBase64(body.toByteArray(Charsets.UTF_8), writer)
-                writer.write("\r\n--$boundary\r\n")
-                writer.write("Content-Type: ${attachment.mimeType}; name=\"${safeFileName(attachment.fileName)}\"\r\n")
-                writer.write("Content-Disposition: attachment; filename=\"${safeFileName(attachment.fileName)}\"\r\n")
-                writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
-                attachment.file.inputStream().buffered().use { input ->
-                    val buffer = ByteArray(57)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        writer.write(Base64.encodeToString(buffer.copyOf(count), Base64.NO_WRAP))
-                        writer.write("\r\n")
+    
+                fun expectOneOf(vararg codes: String) {
+                    val reply = readReply()
+                    if (codes.none(reply::startsWith)) {
+                        error("smtp expected one of ${codes.joinToString(" or ")}, got $reply")
                     }
                 }
-                writer.write("\r\n--$boundary--\r\n")
-            }
-
-            writer.write(".\r\n")
-            writer.flush()
-            expect("250")
-            command("QUIT")
+    
+                fun command(line: String) {
+                    writer.write(line + "\r\n")
+                    writer.flush()
+                }
+    
+                expect("220")
+                command("EHLO vigil")
+                expect("250")
+                command("AUTH LOGIN")
+                expect("334")
+                command(Base64.encodeToString(safeFrom.toByteArray(), Base64.NO_WRAP))
+                expect("334")
+                command(Base64.encodeToString(appPassword.toByteArray(), Base64.NO_WRAP))
+                expect("235")
+    
+                command("MAIL FROM:<$safeFrom>")
+                expect("250")
+                safeRecipients.forEach { recipient ->
+                    command("RCPT TO:<$recipient>")
+                    expectOneOf("250", "251")
+                }
+    
+                command("DATA")
+                expect("354")
+    
+                if (attachment == null) {
+                    writer.write(buildString {
+                        append("From: Vigil <$safeFrom>\r\n")
+                        append("To: ").append(safeRecipients.joinToString(", ")).append("\r\n")
+                        append("Subject: ").append(encodeSubject(safeSubject)).append("\r\n")
+                        append("MIME-Version: 1.0\r\n")
+                        append("Content-Type: text/plain; charset=UTF-8\r\n")
+                        append("Content-Transfer-Encoding: base64\r\n\r\n")
+                    })
+                    writeBase64(body.toByteArray(Charsets.UTF_8), writer)
+                } else {
+                    val boundary = "Vigil_${UUID.randomUUID().toString().replace("-", "")}"
+                    writer.write("From: Vigil <$safeFrom>\r\n")
+                    writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
+                    writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
+                    writer.write("MIME-Version: 1.0\r\n")
+                    writer.write("Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n\r\n")
+                    writer.write("--$boundary\r\n")
+                    writer.write("Content-Type: text/plain; charset=UTF-8\r\n")
+                    writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                    writeBase64(body.toByteArray(Charsets.UTF_8), writer)
+                    writer.write("\r\n--$boundary\r\n")
+                    writer.write("Content-Type: ${attachment.mimeType}; name=\"${safeFileName(attachment.fileName)}\"\r\n")
+                    writer.write("Content-Disposition: attachment; filename=\"${safeFileName(attachment.fileName)}\"\r\n")
+                    writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                    attachment.file.inputStream().buffered().use { input ->
+                        val buffer = ByteArray(57)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            writer.write(Base64.encodeToString(buffer.copyOf(count), Base64.NO_WRAP))
+                            writer.write("\r\n")
+                        }
+                    }
+                    writer.write("\r\n--$boundary--\r\n")
+                }
+    
+                writer.write(".\r\n")
+                writer.flush()
+                expect("250")
+                command("QUIT")
             }
         } catch (error: Exception) {
             runCatching { rawSocket.close() }
