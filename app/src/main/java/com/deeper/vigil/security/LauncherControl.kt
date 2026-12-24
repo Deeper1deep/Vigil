@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.notify.EntryNotification
 
 /**
  * The launcher icon is a runtime choice, not a build default.
@@ -20,6 +21,7 @@ object LauncherControl {
         val settings = VigilSettings(context)
         val shouldHide = settings.hideLauncher && settings.hasLockCode
         setEnabled(context, !shouldHide)
+        if (shouldHide) EntryNotification.show(context) else EntryNotification.hide(context)
     }
 
     /** Returns false when hiding was refused, so the caller can tell the owner why. */
@@ -28,6 +30,7 @@ object LauncherControl {
         if (hidden && !settings.hasLockCode) return false
         settings.hideLauncher = hidden
         setEnabled(context, !hidden)
+        if (hidden) EntryNotification.show(context) else EntryNotification.hide(context)
         return true
     }
 
