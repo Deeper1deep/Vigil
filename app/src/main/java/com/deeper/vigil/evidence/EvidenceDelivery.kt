@@ -18,6 +18,7 @@ import java.util.UUID
  */
 object EvidenceDelivery {
 
+    @Synchronized
     fun deliverPending(context: Context): EvidenceDeliverySummary {
         val appContext = context.applicationContext
         val settings = VigilSettings(appContext)
