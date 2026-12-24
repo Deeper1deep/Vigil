@@ -1,0 +1,22 @@
+name: scaffold
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  scaffold:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project files
+        run: |
+          echo '' | base64 -d | tar xzf - -C "$GITHUB_WORKSPACE"
+          rm -f .github/workflows/bootstrap.yml
+      - name: Commit scaffold
+        run: |
+          git config user.name "Vigil Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add -A
+          git commit -m "feat: airplane and low battery alerts with an offline queue, fixed launcher mark"
+          git push
