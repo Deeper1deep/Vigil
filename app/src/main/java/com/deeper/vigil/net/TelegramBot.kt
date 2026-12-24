@@ -61,7 +61,8 @@ class TelegramBot(private val context: Context, private val token: String) {
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
         val log = EventLog(context)
-        val updates = runCatching { getUpdates(settings.telegramOffset) }.getOrDefault(emptyList())
+        // A broadcast receiver must not hold the main thread in a 25-second long poll.
+        val updates = runCatching { getUpdates(settings.telegramOffset, timeoutSeconds = 0) }.getOrDefault(emptyList())
         process(updates, settings, contacts, log)
     }
 
@@ -120,8 +121,11 @@ class TelegramBot(private val context: Context, private val token: String) {
         val isPrivateChat: Boolean,
     )
 
-    private fun getUpdates(offset: Long): List<Update> {
-        val body = get("https://api.telegram.org/bot$token/getUpdates?timeout=25&offset=$offset")
+    private fun getUpdates(offset: Long, timeoutSeconds: Int = 25): List<Update> {
+        val body = get(
+            "https://api.telegram.org/bot$token/getUpdates?timeout=$timeoutSeconds&offset=$offset",
+            readTimeoutMs = if (timeoutSeconds == 0) 10_000 else 35_000,
+        )
         val root = JSONObject(body)
         if (!root.optBoolean("ok")) error("telegram not ok")
         val result = root.optJSONArray("result") ?: return emptyList()
@@ -172,11 +176,11 @@ class TelegramBot(private val context: Context, private val token: String) {
         }
     }
 
-    private fun get(url: String): String {
+    private fun get(url: String, readTimeoutMs: Int = 35_000): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 30_000
-            readTimeout = 35_000
+            connectTimeout = 10_000
+            readTimeout = readTimeoutMs
         }
         return try {
             connection.inputStream.bufferedReader().use { it.readText() }
