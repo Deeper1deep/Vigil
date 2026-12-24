@@ -13,6 +13,11 @@ class BootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
         val settings = VigilSettings(context)
         if (!settings.hasLockCode) return
+        if (settings.serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
+            // Recreate the inexact polling alarm after reboot without trying to start a service.
+            HeartbeatReceiver.schedule(context)
+            return
+        }
         VigilService.start(context)
     }
 }
