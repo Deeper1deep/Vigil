@@ -2,7 +2,6 @@ package com.deeper.vigil.notify
 
 import android.util.Base64
 import java.io.File
-import java.net.Socket
 import java.util.UUID
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
