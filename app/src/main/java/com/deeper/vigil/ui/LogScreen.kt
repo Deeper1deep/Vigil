@@ -55,7 +55,7 @@ fun LogScreen() {
                     )
                     val result = EvidenceDelivery.deliverPending(context)
                     if (result.delivered > 0) {
-                        "اتحفظ الملف واترسل على Telegram."
+                        "اتحفظ الملف واترسل على قنوات الإرسال المفعّلة."
                     } else {
                         "اتحفظ الملف بأمان على الجهاز. ${result.message ?: "الإرسال فشل، وهيفضل في قائمة الانتظار."}"
                     }
