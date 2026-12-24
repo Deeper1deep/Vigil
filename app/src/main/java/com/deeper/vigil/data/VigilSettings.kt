@@ -1,6 +1,7 @@
 package com.deeper.vigil.data
 
 import android.content.Context
+import java.security.SecureRandom
 
 enum class BackupTarget { OFF, TELEGRAM, DRIVE, BOTH }
 
@@ -180,9 +181,10 @@ class VigilSettings(context: Context) {
             if (!secure.encrypted) return "غير متاح"
             val existing = secure.get(KEY_SMS_SECRET)
             if (existing.isNotEmpty()) return existing
+            val random = SecureRandom()
             val fresh = buildString {
-                repeat(4) {
-                    append(ALPHABET[(Math.random() * ALPHABET.length).toInt()])
+                repeat(16) {
+                    append(ALPHABET[random.nextInt(ALPHABET.length)])
                 }
             }
             secure.put(KEY_SMS_SECRET, fresh)
