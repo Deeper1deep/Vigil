@@ -45,10 +45,10 @@ object EmailSender {
         body: String,
         attachment: EmailAttachment?,
     ) {
-        if (from.isEmpty() || appPassword.isEmpty() || recipients.isEmpty()) return
-
-        val safeFrom = headerSafe(from)
-        val safeRecipients = recipients.map(::headerSafe).distinct()
+        val safeFrom = validateAddress(from, "sender")
+        require(appPassword.isNotBlank()) { "Gmail app password is not configured" }
+        require(recipients.isNotEmpty()) { "At least one email recipient is required" }
+        val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
         val safeSubject = headerSafe(subject)
         val socket: Socket = SSLSocketFactory.getDefault().createSocket(HOST, PORT)
         socket.soTimeout = 90_000
@@ -70,6 +70,13 @@ object EmailSender {
                 if (!reply.startsWith(code)) error("smtp expected $code, got $reply")
             }
 
+            fun expectOneOf(vararg codes: String) {
+                val reply = readReply()
+                if (codes.none(reply::startsWith)) {
+                    error("smtp expected one of ${codes.joinToString(" or ")}, got $reply")
+                }
+            }
+
             fun command(line: String) {
                 writer.write(line + "\r\n")
                 writer.flush()
@@ -89,7 +96,7 @@ object EmailSender {
             expect("250")
             safeRecipients.forEach { recipient ->
                 command("RCPT TO:<$recipient>")
-                expect("250")
+                expectOneOf("250", "251")
             }
 
             command("DATA")
@@ -149,8 +156,17 @@ object EmailSender {
         }
     }
 
-    private fun headerSafe(value: String): String =
-        value.replace("\r", " ").replace("\n", " ").trim()
+    private fun validateAddress(value: String, field: String): String {
+        val address = value.trim()
+        require(address.isNotEmpty()) { "Email $field is not configured" }
+        require(address.none { it.isWhitespace() || it == '\r' || it == '\n' }) {
+            "Email $field contains invalid whitespace"
+        }
+        require(address.count { it == '@' } == 1 && !address.contains('<') && !address.contains('>')) {
+            "Email $field address is invalid"
+        }
+        return address
+    }
 
     private fun safeFileName(value: String): String =
         File(value).name.replace("\"", "_").replace("\r", "_").replace("\n", "_")
