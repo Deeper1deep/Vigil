@@ -167,7 +167,14 @@ private fun VigilApp() {
                                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         )
                                     }
-                                    2 -> AlertDispatcher.dispatch(context, "طلب الموقع", "الموقع هيتبعت في المرحلة الجاية.", "انت")
+                                    2 -> AlertDispatcher.dispatch(
+                                        context,
+                                        "طلب الموقع",
+                                        com.deeper.vigil.location.LocationHelper.describe(
+                                            com.deeper.vigil.location.LocationHelper.lastKnown(context)
+                                        ),
+                                        "انت",
+                                    )
                                     else -> {
                                         settings.deadMode = true
                                         AdminActions.lockNow(context)
@@ -179,7 +186,14 @@ private fun VigilApp() {
                                 }
                             },
                         )
-                        1 -> ComingSoon("الموقع", "خريطة آخر موقع معروف، بتتبني في المرحلة الجاية.")
+                        1 -> AlertDispatcher.dispatch(
+                            context,
+                            "طلب الموقع",
+                            com.deeper.vigil.location.LocationHelper.describe(
+                                com.deeper.vigil.location.LocationHelper.lastKnown(context)
+                            ),
+                            "انت",
+                        )
                         2 -> LogScreen()
                         3 -> ControlScreen()
                         else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })

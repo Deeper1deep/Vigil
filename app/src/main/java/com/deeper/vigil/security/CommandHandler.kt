@@ -61,7 +61,12 @@ object CommandHandler {
             }
 
             "loc" -> {
-                val text = LocationHelper.describe(LocationHelper.lastKnown(context))
+                val location = if (argument == "now") {
+                    LocationHelper.fresh(context) ?: LocationHelper.lastKnown(context)
+                } else {
+                    LocationHelper.lastKnown(context)
+                }
+                val text = LocationHelper.describe(location)
                 log(context, "طلب موقع", text.replace("\n", " · "), actor)
                 text
             }

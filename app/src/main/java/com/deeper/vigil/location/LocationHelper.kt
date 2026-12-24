@@ -21,6 +21,38 @@ object LocationHelper {
     }
 
     /**
+     * Asks for one fresh fix and waits for it. Returns null when the phone has no location
+     * provider ready or the permission is missing, so the caller can say which it was.
+     */
+    @SuppressLint("MissingPermission")
+    fun fresh(context: Context, timeoutMillis: Long = 12_000): Location? {
+        val manager = context.getSystemService(LocationManager::class.java) ?: return null
+        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+            ?: return null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var result: Location? = null
+        val listener = object : android.location.LocationListener {
+            override fun onLocationChanged(location: Location) {
+                result = location
+                latch.countDown()
+            }
+            override fun onProviderDisabled(provider: String) = Unit
+            override fun onProviderEnabled(provider: String) = Unit
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
+        }
+        val registered = runCatching {
+            manager.requestSingleUpdate(provider, listener, android.os.Looper.getMainLooper())
+            true
+        }.getOrDefault(false)
+        if (!registered) return null
+        runCatching { latch.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        runCatching { manager.removeUpdates(listener) }
+        return result
+    }
+
+    /**
      * What the phone knows, with how old the fix is. This is the last position the phone
      * recorded, not a live one, and the text says so.
      */
