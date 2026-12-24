@@ -66,10 +66,18 @@ class TelegramBot(private val context: Context, private val token: String) {
                     continue
                 }
                 if (update.senderId == contacts.ownerTelegramId) settings.ownerChatId = update.chatId
+                else if (contacts.ownerTelegramId.isEmpty() && update.isPrivateChat) {
+                    // The first private message to the bot from the owner becomes the alert target.
+                    contacts.ownerTelegramId = update.senderId
+                    settings.ownerChatId = update.chatId
+                }
 
                 val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
                     .getOrElse { "حصل خطأ: ${it.message}" }
-                runCatching { sendMessage(update.chatId, reply) }
+                val delivered = runCatching { sendMessage(update.chatId, reply) }.getOrDefault(false)
+                if (!delivered) {
+                    log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", text, update.chatId))
+                }
             }
             if (updates.isEmpty()) Thread.sleep(2_000)
         }
@@ -91,9 +99,15 @@ class TelegramBot(private val context: Context, private val token: String) {
         val out = mutableListOf<Update>()
         for (i in 0 until result.length()) {
             val item = result.getJSONObject(i)
-            val message = item.optJSONObject("message") ?: continue
-            val from = message.optJSONObject("from") ?: continue
-            val chat = message.optJSONObject("chat") ?: continue
+            // An update with no message (a channel post, an edit) still has an id, and the offset
+            // has to move past it or it would pin the offset and block every later command.
+            val message = item.optJSONObject("message")
+            val from = message?.optJSONObject("from")
+            val chat = message?.optJSONObject("chat")
+            if (message == null || from == null || chat == null) {
+                out += Update(item.optLong("update_id"), "", "", null, false)
+                continue
+            }
             out += Update(
                 updateId = item.optLong("update_id"),
                 senderId = from.optString("id"),
@@ -105,7 +119,7 @@ class TelegramBot(private val context: Context, private val token: String) {
         return out
     }
 
-    private fun sendMessage(chatId: String, text: String) {
+    private fun sendMessage(chatId: String, text: String): Boolean {
         val payload = JSONObject().put("chat_id", chatId).put("text", text).toString().toByteArray()
         val connection = (URL("https://api.telegram.org/bot$token/sendMessage").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -114,9 +128,19 @@ class TelegramBot(private val context: Context, private val token: String) {
             readTimeout = 20_000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
-        connection.outputStream.use { it.write(payload) }
-        connection.responseCode
-        connection.disconnect()
+        return try {
+            connection.outputStream.use { it.write(payload) }
+            val body = if (connection.responseCode == 200) {
+                connection.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                ""
+            }
+            JSONObject(body.ifEmpty { "{}" }).optBoolean("ok", false)
+        } catch (error: Exception) {
+            false
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun get(url: String): String {

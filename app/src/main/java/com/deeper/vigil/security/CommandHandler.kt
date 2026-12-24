@@ -50,13 +50,14 @@ object CommandHandler {
             }
 
             "ring" -> {
-                val audio = context.getSystemService(AudioManager::class.java)
-                audio?.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
-                runCatching {
-                    RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))?.play()
-                }
-                log(context, "رنة عن بعد", "التليفون بيرن بأعلى صوت", actor)
-                "بيرن دلوقتي 🔔"
+                val rang = ringNow(context)
+                log(
+                    context,
+                    "رنة عن بعد",
+                    if (rang) "التليفون بيرن بأعلى صوت" else "الرنة ماشتغلتش",
+                    actor,
+                )
+                if (rang) "بيرن دلوقتي 🔔" else "ماعرفتش أشغّل الرنة. اتأكد من صلاحية الصوت."
             }
 
             "loc" -> {
@@ -135,6 +136,7 @@ object CommandHandler {
             }
 
             "status" -> {
+                log(context, "طلب حالة", "من $actor", actor)
                 val battery = context.getSystemService(BatteryManager::class.java)
                     ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
                 "الحالة:\nمدير الجهاز: ${if (isDeviceAdmin(context)) "مفعّل" else "مقفول"}\n" +
@@ -142,7 +144,57 @@ object CommandHandler {
                     "البطارية: $battery%"
             }
 
-            else -> "أمر مش معروف: /$command"
+            else -> {
+                log(context, "أمر مش معروف", text, actor)
+                "أمر مش معروف: /$command"
+            }
+        }
+    }
+
+    /**
+     * Rings at full volume even when the phone is on silent: the Do Not Disturb access the app
+     * asks for is what lets it lift the filter for the alarm, and the volumes are put back after.
+     */
+    private fun ringNow(context: Context): Boolean {
+        val audio = context.getSystemService(AudioManager::class.java) ?: return false
+        val notificationManager = context.getSystemService(android.app.NotificationManager::class.java)
+        val hadDndAccess = notificationManager?.isNotificationPolicyAccessGranted == true
+        val previousFilter = if (hadDndAccess) notificationManager?.currentInterruptionFilter else null
+        val previousAlarm = runCatching { audio.getStreamVolume(AudioManager.STREAM_ALARM) }.getOrNull()
+
+        return try {
+            if (hadDndAccess) {
+                runCatching {
+                    notificationManager?.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
+                }
+            }
+            runCatching {
+                audio.setStreamVolume(
+                    AudioManager.STREAM_ALARM,
+                    audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),
+                    0,
+                )
+            }
+            val tone = runCatching {
+                RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
+            }.getOrNull() ?: return false
+            tone.play()
+            // Put the phone back the way it was once it has rung.
+            Thread {
+                runCatching { Thread.sleep(60_000) }
+                runCatching { tone.stop() }
+                if (previousAlarm != null) {
+                    runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, previousAlarm, 0) }
+                }
+                if (hadDndAccess && previousFilter != null) {
+                    runCatching { notificationManager?.setInterruptionFilter(previousFilter) }
+                }
+            }.apply { isDaemon = true }.start()
+            true
+        } catch (error: SecurityException) {
+            false
+        } catch (error: Exception) {
+            false
         }
     }
 

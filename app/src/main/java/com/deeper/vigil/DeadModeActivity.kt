@@ -130,7 +130,7 @@ private fun DeadScreen(onExit: () -> Unit) {
                 BasicTextField(
                     value = code,
                     onValueChange = { value ->
-                        code = value.filter { it.isDigit() }.take(6)
+                        code = value.filter { it.isDigit() }.take(8)
                         if (SecretHash.verify(code, settings.lockCodeHash)) onExit()
                     },
                     textStyle = TextStyle(color = Color(0xFFE9F0FA), fontSize = 22.sp),
