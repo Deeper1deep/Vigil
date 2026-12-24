@@ -102,9 +102,8 @@ object CommandHandler {
                 context.sendBroadcast(
                     Intent(DeadModeActivity.ACTION_DEAD_MODE_OFF).setPackage(context.packageName)
                 )
-                runCatching {
-                    context.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
-                }
+                // ACTION_CLOSE_SYSTEM_DIALOGS is protected by a signature-level permission.
+                // A regular app must not broadcast it; Android closes its own system UI as needed.
                 log(context, "رجوع للوضع الطبيعي", "الوضع الميت اتقفل", actor)
                 "رجعت طبيعي ✅"
             }
