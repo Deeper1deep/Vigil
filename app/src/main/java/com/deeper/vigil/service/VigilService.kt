@@ -35,12 +35,47 @@ class VigilService : Service() {
     override fun onCreate() {
         super.onCreate()
         createChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        startForegroundSafely()
         startBotIfConfigured()
         watchSim()
         watchSystem()
         checkRoot()
         startTicker()
+    }
+
+    /**
+     * Android 14 refuses a location-typed foreground service when location is not granted, and a
+     * boot or settings path can hit that. Ask for the type we can actually satisfy, and if even the
+     * plain data-sync service is refused, stop quietly instead of crashing the app.
+     */
+    private fun startForegroundSafely() {
+        val notification = buildNotification()
+        val locationOk = com.deeper.vigil.security.hasFineLocation(this) &&
+            runCatching { getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled }
+                .getOrDefault(false)
+        val types = if (locationOk) {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        }
+        val started = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, types)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            true
+        }.getOrElse { false }
+        if (!started) {
+            AlertDispatcher.dispatch(
+                this,
+                "الحماية ماشتغلتش في الخلفية",
+                "النظام رفض تشغيل الخدمة. افتح التطبيق واتأكد من الصلاحيات.",
+                "التليفون",
+            )
+            stopSelf()
+        }
     }
 
     /** Airplane mode and a dying battery both leave a trail, even when the radio is off. */

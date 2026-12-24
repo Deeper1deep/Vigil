@@ -24,6 +24,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,12 +39,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.appDetailsIntent
 import com.deeper.vigil.security.batterySettingsIntent
 import com.deeper.vigil.security.hasFineLocation
 import com.deeper.vigil.security.notificationPolicyIntent
-import com.deeper.vigil.security.overlaySettingsIntent
+import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.requestDeviceAdminIntent
 import com.deeper.vigil.ui.theme.VigilColors
 
@@ -57,6 +58,9 @@ fun OnboardingScreen(
 ) {
     val context = LocalContext.current
     val locationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { onRefresh() }
+    val smsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { onRefresh() }
 
@@ -94,7 +98,7 @@ fun OnboardingScreen(
             Text("الإعداد", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.weight(1f))
             Text(
-                "${snapshot.grantedCount} من 5",
+                "${snapshot.grantedCount} من ${PermissionSnapshot.TOTAL}",
                 color = VigilColors.TextTertiary,
                 style = MaterialTheme.typography.bodySmall,
             )
@@ -109,7 +113,7 @@ fun OnboardingScreen(
         ) {
             Box(
                 Modifier
-                    .fillMaxWidth(snapshot.grantedCount / 5f)
+                    .fillMaxWidth(snapshot.grantedCount / PermissionSnapshot.TOTAL.toFloat())
                     .height(6.dp)
                     .clip(RoundedCornerShape(9.dp))
                     .background(Brush.horizontalGradient(listOf(VigilColors.Primary, VigilColors.Accent)))
@@ -146,11 +150,27 @@ fun OnboardingScreen(
                 }
                 Divider()
                 PermissionRow(
-                    title = "إظهار فوق التطبيقات",
-                    subtitle = "شاشة القفل وشاشة التحذير",
-                    granted = snapshot.overlay,
-                    icon = Icons.Filled.Build,
-                ) { context.startActivity(overlaySettingsIntent(context)) }
+                    title = "الرسائل",
+                    subtitle = "أوامر بالرسائل لما مفيش إنترنت",
+                    granted = snapshot.sms,
+                    icon = Icons.Filled.Send,
+                ) {
+                    smsLauncher.launch(
+                        arrayOf(
+                            Manifest.permission.RECEIVE_SMS,
+                            Manifest.permission.SEND_SMS,
+                        )
+                    )
+                }
+                Divider()
+                PermissionRow(
+                    title = "بيانات الشريحة",
+                    subtitle = "يعرف لو الشريحة اتغيرت ويبعت تنبيه",
+                    granted = snapshot.phoneState,
+                    icon = Icons.Filled.Phone,
+                ) {
+                    smsLauncher.launch(arrayOf(Manifest.permission.READ_PHONE_STATE))
+                }
                 Divider()
                 PermissionRow(
                     title = "استثناء البطارية",
@@ -170,7 +190,7 @@ fun OnboardingScreen(
 
         Spacer(Modifier.height(20.dp))
         PrimaryButton(
-            text = if (snapshot.complete) "ابدأ الحماية" else "لسه ${5 - snapshot.grantedCount} صلاحيات",
+            text = if (snapshot.complete) "ابدأ الحماية" else "لسه ${PermissionSnapshot.TOTAL - snapshot.grantedCount} صلاحيات",
             enabled = snapshot.complete,
             onClick = onDone,
         )

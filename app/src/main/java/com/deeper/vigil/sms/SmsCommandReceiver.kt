@@ -11,8 +11,12 @@ import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.CommandHandler
 
 /**
- * The fallback when there is no data at all: a text message with "vigil <command>".
- * Only the owner's own number is accepted.
+ * The fallback when there is no data at all: a text message with "vigil <secret> <command>".
+ *
+ * Three things have to hold before anything runs: the text comes from the owner's number, it
+ * carries the secret this installation generated, and it is fresh. A phone number alone is not
+ * authentication, because a sender id can be spoofed. Remote wipe is refused over SMS entirely:
+ * it is irreversible and a text message is the weakest channel the app has.
  */
 class SmsCommandReceiver : BroadcastReceiver() {
 
@@ -33,24 +37,62 @@ class SmsCommandReceiver : BroadcastReceiver() {
 
         val settings = VigilSettings(context)
         val owner = settings.ownerPhone.filter { it.isDigit() }
+        val secret = settings.smsSecret
+        val log = EventLog(context)
 
         messages.forEach { message ->
             val body = message.messageBody.orEmpty().trim()
-            val sender = message.originatingAddress.orEmpty().filter { it.isDigit() }
-            if (!body.startsWith("vigil", ignoreCase = true)) return@forEach
+            val sender = message.originatingAddress.orEmpty()
+            val words = body.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (words.size < 3 || !words[0].equals("vigil", ignoreCase = true)) return@forEach
 
-            if (owner.isEmpty() || !sender.endsWith(owner.takeLast(9))) {
-                EventLog(context).add(
-                    LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", body, sender)
-                )
-                return@forEach
+            val age = System.currentTimeMillis() - message.timestampMillis
+            when {
+                owner.isEmpty() || !sameNumber(sender.filter { it.isDigit() }, owner) -> {
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", body, sender))
+                    return@forEach
+                }
+                age > TEN_MINUTES -> {
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر قديمة", body, sender))
+                    return@forEach
+                }
+                !words[1].equals(secret, ignoreCase = true) -> {
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", body, sender))
+                    return@forEach
+                }
+                words[2].equals("wipe", ignoreCase = true) -> {
+                    log.add(LogEntry(System.currentTimeMillis(), "محاولة مسح برسالة", "المسح مش مسموح من SMS", sender))
+                    reply(context, message, "المسح مش بيتنفذ من رسالة. استخدم تليجرام.")
+                    return@forEach
+                }
             }
 
-            val command = body.removePrefix("vigil").removePrefix("Vigil").trim()
-            val reply = CommandHandler.handle(context, command, "رسالة من $sender")
-            runCatching {
-                SmsManager.getDefault().sendTextMessage(message.originatingAddress, null, reply, null, null)
-            }
+            val command = words.drop(2).joinToString(" ")
+            val answer = CommandHandler.handle(context, command, "رسالة من $sender")
+            reply(context, message, answer)
         }
+    }
+
+    private fun reply(context: Context, message: SmsMessage, text: String) {
+        val target = message.originatingAddress ?: return
+        runCatching {
+            SmsManager.getDefault().sendTextMessage(target, null, text, null, null)
+        }.onFailure {
+            EventLog(context).add(
+                LogEntry(System.currentTimeMillis(), "الرد على الرسالة مابعتش", it.message.orEmpty(), target)
+            )
+        }
+    }
+
+    /** Equal numbers, or the same last ten digits when both are full numbers. Never a 9-digit suffix. */
+    private fun sameNumber(incoming: String, owner: String): Boolean {
+        if (incoming.isEmpty() || owner.isEmpty()) return false
+        if (incoming == owner) return true
+        val shorter = minOf(incoming.length, owner.length)
+        return shorter >= 10 && incoming.takeLast(10) == owner.takeLast(10)
+    }
+
+    private companion object {
+        const val TEN_MINUTES = 10 * 60 * 1000L
     }
 }

@@ -158,6 +158,22 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(14.dp))
+                SectionTitle("أوامر الرسائل", "سر التليفون")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n" +
+                        "vigil ${settings.smsSecret} lock",
+                    color = VigilColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "السر دا خاص بتليفونك، ومن غيره الرسالة بتترفض حتى لو جاية من رقمك. المسح مش متاح من رسالة.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(14.dp))
                 PrimaryButton(text = "حفظ", onClick = {
                     error = ""
                     if (lockCode.isNotBlank() && lockCode.length !in 4..8) {

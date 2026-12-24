@@ -34,6 +34,7 @@ import com.deeper.vigil.ui.OnboardingScreen
 import com.deeper.vigil.ui.SettingsScreen
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.notify.AlertDispatcher
+import com.deeper.vigil.ui.LockScreen
 import com.deeper.vigil.security.AdminActions
 import com.deeper.vigil.service.VigilService
 import androidx.compose.runtime.LaunchedEffect
@@ -49,11 +50,47 @@ class MainActivity : ComponentActivity() {
         setContent {
             VigilTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                    VigilApp()
+                    val settings = remember { VigilSettings(this) }
+                    var unlocked by remember { mutableStateOf(AppSession.unlocked) }
+                    // The dial code only finds the app. Getting in still needs the owner's code,
+                    // otherwise anyone holding the phone could change the PIN, the bot token and
+                    // the trusted contacts.
+                    if (settings.hasLockCode && !unlocked) {
+                        LockScreen(
+                            onUnlocked = { breakIn ->
+                                AppSession.unlocked = true
+                                unlocked = true
+                                if (breakIn) {
+                                    AlertDispatcher.dispatch(
+                                        this,
+                                        "حد فتح التطبيق بعد محاولات غلط",
+                                        "الكود الصح اتكتب بعد محاولات فاشلة.",
+                                        "التطبيق",
+                                    )
+                                }
+                            },
+                            onHardLock = { attempts ->
+                                AlertDispatcher.dispatch(
+                                    this,
+                                    "محاولات فتح كتير",
+                                    "$attempts محاولات غلط على شاشة القفل.",
+                                    "التطبيق",
+                                )
+                            },
+                        )
+                    } else {
+                        VigilApp()
+                    }
                 }
             }
         }
     }
+}
+
+/** Whether the owner has already unlocked this run of the app. Cleared when the process dies. */
+object AppSession {
+    @Volatile
+    var unlocked: Boolean = false
 }
 
 @Composable

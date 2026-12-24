@@ -102,7 +102,7 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (ok) "كل الصلاحيات مفعّلة" else "فاضل ${5 - snapshot.grantedCount} صلاحيات — اضغط الإعدادات",
+                    if (ok) "كل الصلاحيات مفعّلة" else "فاضل ${PermissionSnapshot.TOTAL - snapshot.grantedCount} صلاحيات — اضغط الإعدادات",
                     color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                     textAlign = TextAlign.Center,
@@ -121,12 +121,12 @@ fun HomeScreen(
         Spacer(Modifier.height(14.dp))
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
-                SectionTitle("الحماية", "${snapshot.grantedCount} من 5 شغال")
+                SectionTitle("الحماية", "${snapshot.grantedCount} من ${PermissionSnapshot.TOTAL} شغال")
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChipFor("مدير الجهاز", snapshot.deviceAdmin)
                     ChipFor("الموقع", snapshot.backgroundLocation)
-                    ChipFor("فوق التطبيقات", snapshot.overlay)
+                    ChipFor("الرسائل", snapshot.sms)
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

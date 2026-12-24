@@ -108,12 +108,31 @@ class VigilSettings(context: Context) {
         get() = prefs.getLong(KEY_TG_OFFSET, 0L)
         set(value) = prefs.edit().putLong(KEY_TG_OFFSET, value).apply()
 
+    /**
+     * A random word the owner has to include in every SMS command, so knowing the phone number
+     * is not enough to command the phone by text. Generated once, then shown in Settings.
+     */
+    val smsSecret: String
+        get() {
+            val existing = secure.get(KEY_SMS_SECRET)
+            if (existing.isNotEmpty()) return existing
+            val fresh = buildString {
+                repeat(4) {
+                    append(ALPHABET[(Math.random() * ALPHABET.length).toInt()])
+                }
+            }
+            secure.put(KEY_SMS_SECRET, fresh)
+            return fresh
+        }
+
     /** The owner's private chat with the bot. Commands from any other chat are refused. */
     var ownerChatId: String
         get() = prefs.getString(KEY_TG_CHAT, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_TG_CHAT, value.trim()).apply()
 
     private companion object {
+        const val KEY_SMS_SECRET = "sms_secret"
+        const val ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
         const val KEY_CODE_LENGTH = "lock_code_length"
         const val KEY_ATTEMPTS = "lock_attempts"
         const val KEY_LOCKOUT = "lockout_until"
