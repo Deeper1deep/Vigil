@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.ServiceMode
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.Diagnostics
 import com.deeper.vigil.security.LauncherControl
@@ -55,6 +56,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var phone by remember { mutableStateOf(settings.ownerPhone) }
     var reward by remember { mutableStateOf(settings.rewardText) }
     var token by remember { mutableStateOf(settings.telegramBotToken) }
+    var ownerTelegramId by remember { mutableStateOf(TrustedContacts(context).ownerTelegramId) }
     var alertEmail by remember { mutableStateOf(settings.alertEmail) }
     var smtpUser by remember { mutableStateOf(settings.smtpUser) }
     var smtpPassword by remember { mutableStateOf("") }
@@ -137,6 +139,17 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     onValueChange = { token = it },
                     label = { Text("توكن بوت التليجرام") },
                     singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = ownerTelegramId,
+                    onValueChange = { ownerTelegramId = it.filter { ch -> ch.isDigit() }.take(24) },
+                    label = { Text("Telegram ID الخاص بي (أرقام فقط)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = { Text("لا يتم ربط أول شخص يرسل للبوت تلقائياً. أدخل رقم حسابك هنا أولاً.", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -275,6 +288,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     settings.ownerPhone = phone
                     settings.rewardText = reward
                     settings.telegramBotToken = token
+                    TrustedContacts(context).ownerTelegramId = ownerTelegramId.trim()
                     settings.alertEmail = alertEmail
                     settings.smtpUser = smtpUser
                     if (smtpPassword.isNotBlank()) {
