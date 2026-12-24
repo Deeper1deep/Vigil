@@ -85,6 +85,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".notify.RingStopReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".sms.SmsCommandReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">

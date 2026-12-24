@@ -13,6 +13,7 @@ import com.deeper.vigil.location.LiveLocation
 import com.deeper.vigil.location.LocationHelper
 import com.deeper.vigil.notify.AlertDispatcher
 import com.deeper.vigil.notify.NetworkPanel
+import com.deeper.vigil.notify.RingState
 import com.deeper.vigil.security.SecretHash
 
 /** Runs one command and returns what to send back. Every command is logged with who sent it. */
@@ -52,14 +53,26 @@ object CommandHandler {
             }
 
             "ring" -> {
-                val rang = ringNow(context)
-                log(
-                    context,
-                    "رنة عن بعد",
-                    if (rang) "التليفون بيرن بأعلى صوت" else "الرنة ماشتغلتش",
-                    actor,
-                )
-                if (rang) "بيرن دلوقتي 🔔\n$lastRingDetail" else "ماعرفتش أشغّل الرنة. اتأكد من صلاحيات الصوت والتليفون مش في وضع صامت كامل."
+                if (argument == "stop") {
+                    val wasRinging = RingState.isRinging()
+                    RingState.stop(context)
+                    log(
+                        context,
+                        "رنة عن بعد",
+                        if (wasRinging) "الرنة اتوقفت بأمر منك" else "مفيش رنة شغالة",
+                        actor,
+                    )
+                    if (wasRinging) "الرنة اتوقفت." else "مفيش رنة شغالة دلوقتي."
+                } else {
+                    val rang = ringNow(context)
+                    log(
+                        context,
+                        "رنة عن بعد",
+                        if (rang) "التليفون بيرن بأعلى صوت" else "الرنة ماشتغلتش",
+                        actor,
+                    )
+                    if (rang) "بيرن دلوقتي 🔔\nللإيقاف: /ring stop\n$lastRingDetail" else "ماعرفتش أشغّل الرنة. اتأكد من صلاحيات الصوت والتليفون مش في وضع صامت كامل."
+                }
             }
 
             "loc" -> {
@@ -209,10 +222,14 @@ object CommandHandler {
             restore(audio, previousAlarm, notificationManager, hadDndAccess, previousFilter)
             return false
         }
-        Thread {
-            runCatching { Thread.sleep(60_000) }
+        // One stop path for all three ways out: the command, the notification button, and the timer.
+        RingState.start(context) {
             runCatching { stop() }
             restore(audio, previousAlarm, notificationManager, hadDndAccess, previousFilter)
+        }
+        Thread {
+            runCatching { Thread.sleep(60_000) }
+            RingState.stop(context)
         }.apply { isDaemon = true }.start()
         lastRingDetail = "الصوت: $alarmVolume من $maxVolume، وإذن عدم الإزعاج: " +
             if (hadDndAccess) "ممنوح" else "مش ممنوح"
