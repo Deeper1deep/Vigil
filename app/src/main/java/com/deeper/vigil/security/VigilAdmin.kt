@@ -26,6 +26,14 @@ class VigilAdmin : DeviceAdminReceiver() {
                 actor = "شاشة قفل Android",
             )
         )
+        if (count == IntruderAttemptTracker.DEFAULT_THRESHOLD) {
+            AlertDispatcher.dispatch(
+                context = context,
+                title = "محاولات متكررة لفتح قفل Android",
+                detail = "تم رصد ${count} محاولتين فاشلتين لفتح قفل Android خلال عشر دقائق.",
+                actor = "شاشة قفل Android",
+            )
+        }
     }
 
     override fun onPasswordSucceeded(context: Context, intent: Intent) {
