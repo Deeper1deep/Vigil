@@ -291,8 +291,15 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     }
                     settings.ownerPhone = phone
                     settings.rewardText = reward
+                    val trustedContacts = TrustedContacts(context)
+                    if (settings.telegramBotToken != token.trim() ||
+                        trustedContacts.ownerTelegramId != ownerTelegramId.trim()
+                    ) {
+                        // Never keep sending evidence to a chat bound to a previous bot/owner.
+                        settings.ownerChatId = ""
+                    }
                     settings.telegramBotToken = token
-                    TrustedContacts(context).ownerTelegramId = ownerTelegramId.trim()
+                    trustedContacts.ownerTelegramId = ownerTelegramId.trim()
                     settings.alertEmail = alertEmail
                     settings.smtpUser = smtpUser
                     if (smtpPassword.isNotBlank()) {
