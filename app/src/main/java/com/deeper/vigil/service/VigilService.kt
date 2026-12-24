@@ -13,6 +13,8 @@ import android.os.Build
 import android.os.IBinder
 import android.telephony.TelephonyManager
 import com.deeper.vigil.MainActivity
+import com.deeper.vigil.data.EventLog
+import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.location.LocationHelper
 import com.deeper.vigil.net.TelegramBot
@@ -41,6 +43,16 @@ class VigilService : Service() {
         watchSystem()
         checkRoot()
         startTicker()
+        if (!com.deeper.vigil.security.hasSms(this)) {
+            EventLog(this).add(
+                LogEntry(
+                    System.currentTimeMillis(),
+                    "أوامر الرسائل مش شغالة",
+                    "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. تليجرام شغال عادي.",
+                    "التليفون",
+                )
+            )
+        }
     }
 
     /**

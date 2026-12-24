@@ -66,6 +66,20 @@ class VigilSettings(context: Context) {
         get() = prefs.getString(KEY_SIM, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_SIM, value.trim()).apply()
 
+    /**
+     * Android 13+ keeps SMS permissions switched off for apps installed outside a store until the
+     * owner allows restricted settings from the app's own page in system settings. When a request
+     * comes back denied with no dialog left to show, this records it so the app can say so instead
+     * of offering a button that silently does nothing.
+     */
+    var smsRestricted: Boolean
+        get() = prefs.getBoolean(KEY_SMS_RESTRICTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_SMS_RESTRICTED, value).apply()
+
+    var phoneStateRestricted: Boolean
+        get() = prefs.getBoolean(KEY_PHONE_RESTRICTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_PHONE_RESTRICTED, value).apply()
+
     /** True only when the owner chose to hide the launcher icon. Never a build default. */
     var hideLauncher: Boolean
         get() = prefs.getBoolean(KEY_HIDE_LAUNCHER, false)
@@ -155,6 +169,8 @@ class VigilSettings(context: Context) {
         const val KEY_OWNER_PHONE = "owner_phone"
         const val KEY_REWARD = "reward_text"
         const val KEY_SIM = "last_sim_name"
+        const val KEY_SMS_RESTRICTED = "sms_restricted"
+        const val KEY_PHONE_RESTRICTED = "phone_state_restricted"
         const val KEY_HIDE_LAUNCHER = "hide_launcher"
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"

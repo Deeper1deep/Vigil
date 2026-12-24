@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.LauncherControl
+import com.deeper.vigil.security.appDetailsIntent
+import com.deeper.vigil.security.hasSms
 import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.security.requestDeviceAdminIntent
 import com.deeper.vigil.service.VigilService
@@ -54,6 +56,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var hidden by remember { mutableStateOf(LauncherControl.isHidden(context)) }
     var iconNote by remember { mutableStateOf("") }
+    val smsReady = hasSms(context)
 
     Column(
         Modifier
@@ -162,6 +165,24 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
                 Spacer(Modifier.height(14.dp))
+                SectionTitle("أوامر الرسائل", if (smsReady) "شغالة" else "مش شغالة")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (smsReady) {
+                        "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${settings.smsSecret} lock"
+                    } else {
+                        "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اضغط الزر تحت واسمح بالرسائل من صفحة التطبيق."
+                    },
+                    color = VigilColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (!smsReady) {
+                    Spacer(Modifier.height(8.dp))
+                    PrimaryButton(text = "افتح صلاحيات التطبيق", onClick = {
+                        context.startActivity(appDetailsIntent(context))
+                    })
+                }
+                Spacer(Modifier.height(14.dp))
                 SectionTitle("أيقونة التطبيق", if (hidden) "مخفية" else "ظاهرة")
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -191,21 +212,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     Spacer(Modifier.height(6.dp))
                     Text(iconNote, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                 }
-                Spacer(Modifier.height(14.dp))
-                SectionTitle("أوامر الرسائل", "سر التليفون")
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n" +
-                        "vigil ${settings.smsSecret} lock",
-                    color = VigilColors.TextSecondary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "السر دا خاص بتليفونك، ومن غيره الرسالة بتترفض حتى لو جاية من رقمك. المسح مش متاح من رسالة.",
-                    color = VigilColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+
                 Spacer(Modifier.height(14.dp))
                 PrimaryButton(text = "حفظ", onClick = {
                     error = ""

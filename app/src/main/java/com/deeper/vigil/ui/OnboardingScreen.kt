@@ -1,6 +1,8 @@
 package com.deeper.vigil.ui
 
 import android.Manifest
+import android.app.Activity
+import androidx.core.app.ActivityCompat
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +32,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +49,7 @@ import com.deeper.vigil.security.appDetailsIntent
 import com.deeper.vigil.security.batterySettingsIntent
 import com.deeper.vigil.security.hasFineLocation
 import com.deeper.vigil.security.notificationPolicyIntent
+import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.requestDeviceAdminIntent
 import com.deeper.vigil.ui.theme.VigilColors
@@ -60,9 +67,37 @@ fun OnboardingScreen(
     val locationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { onRefresh() }
+    val settings = remember { VigilSettings(context) }
+    var smsRestricted by remember { mutableStateOf(settings.smsRestricted) }
+    var phoneRestricted by remember { mutableStateOf(settings.phoneStateRestricted) }
+
+    fun permanentDenial(permission: String): Boolean {
+        val activity = context as? Activity ?: return false
+        return !ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
+    }
+
     val smsLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { onRefresh() }
+    ) { result ->
+        val denied = result.any { (_, granted) -> !granted }
+        if (denied && permanentDenial(Manifest.permission.RECEIVE_SMS)) {
+            // Android 13+ blocks SMS for apps installed outside a store until the owner allows
+            // restricted settings. There is no dialog left to show, so say what to do instead.
+            settings.smsRestricted = true
+            smsRestricted = true
+        }
+        onRefresh()
+    }
+    val phoneLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val denied = result.any { (_, granted) -> !granted }
+        if (denied && permanentDenial(Manifest.permission.READ_PHONE_STATE)) {
+            settings.phoneStateRestricted = true
+            phoneRestricted = true
+        }
+        onRefresh()
+    }
 
     Column(
         Modifier
@@ -151,25 +186,41 @@ fun OnboardingScreen(
                 Divider()
                 PermissionRow(
                     title = "الرسائل",
-                    subtitle = "أوامر بالرسائل لما مفيش إنترنت",
+                    subtitle = if (smsRestricted) {
+                        "أندرويد قافلها لتطبيق مش من المتجر. اضغط هنا واختار «السماح بالإعدادات المقيدة» من قائمة التطبيق، وبعدها ارجع فعّلها."
+                    } else {
+                        "أوامر بالرسائل لما مفيش إنترنت"
+                    },
                     granted = snapshot.sms,
                     icon = Icons.Filled.Send,
                 ) {
-                    smsLauncher.launch(
-                        arrayOf(
-                            Manifest.permission.RECEIVE_SMS,
-                            Manifest.permission.SEND_SMS,
+                    if (smsRestricted) {
+                        context.startActivity(appDetailsIntent(context))
+                    } else {
+                        smsLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.RECEIVE_SMS,
+                                Manifest.permission.SEND_SMS,
+                            )
                         )
-                    )
+                    }
                 }
                 Divider()
                 PermissionRow(
                     title = "بيانات الشريحة",
-                    subtitle = "يعرف لو الشريحة اتغيرت ويبعت تنبيه",
+                    subtitle = if (phoneRestricted) {
+                        "اترفضت من النظام. اضغط هنا وافتح صلاحيات التطبيق من صفحته."
+                    } else {
+                        "يعرف لو الشريحة اتغيرت ويبعت تنبيه"
+                    },
                     granted = snapshot.phoneState,
                     icon = Icons.Filled.Phone,
                 ) {
-                    smsLauncher.launch(arrayOf(Manifest.permission.READ_PHONE_STATE))
+                    if (phoneRestricted) {
+                        context.startActivity(appDetailsIntent(context))
+                    } else {
+                        phoneLauncher.launch(arrayOf(Manifest.permission.READ_PHONE_STATE))
+                    }
                 }
                 Divider()
                 PermissionRow(
