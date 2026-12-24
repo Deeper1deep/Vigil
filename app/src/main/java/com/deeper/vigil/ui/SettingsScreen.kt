@@ -93,6 +93,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     label = { Text(if (hasCode) "كود جديد (سيب مكانه فاضي لو مش عايز تغيّره)" else "كود القفل") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
                     supportingText = { Text("من 4 لـ 8 أرقام", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -108,6 +109,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
                     supportingText = { Text("المسح عن بعد بيطلب الكود دا، مش كود القفل", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -141,6 +143,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     onValueChange = { token = it },
                     label = { Text("توكن بوت التليجرام") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
