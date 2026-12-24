@@ -61,15 +61,15 @@ class SmsCommandReceiver : BroadcastReceiver() {
             val age = System.currentTimeMillis() - message.timestampMillis
             when {
                 owner.isEmpty() || !sameNumber(sender.filter { it.isDigit() }, owner) -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", body, sender))
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", "تم رفض أمر SMS من رقم غير موثوق؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }
                 age < 0L || age > TEN_MINUTES -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", body, sender))
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", "تم رفض أمر SMS قديم أو بتاريخ غير صالح؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }
                 !words[1].equals(secret, ignoreCase = true) -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", body, sender))
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", "تم رفض أمر SMS بسبب سر غير صحيح؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }
                 words[2].equals("wipe", ignoreCase = true) -> {
