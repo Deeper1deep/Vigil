@@ -41,7 +41,7 @@ import com.deeper.vigil.ui.theme.VigilColors
 
 @Composable
 private fun modeLabel(mode: ServiceMode): String = when (mode) {
-    ServiceMode.SILENT -> "مخفي (زي CrookCatcher)"
+    ServiceMode.SILENT -> "خلفية بدون إشعار (غير مضمونة)"
     ServiceMode.VISIBLE -> "ظاهر"
     ServiceMode.SCHEDULED -> "كل ربع ساعة"
 }
@@ -214,7 +214,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Text(
                     when (mode) {
                         ServiceMode.SILENT ->
-                            "خدمة عادية في الخلفية من غير إشعار، ومش هتظهر في قائمة النشاط في الخلفية. أندرويد ممكن يقفلها، ونبضة كل ربع ساعة بترجّعها، وكل مرة بتتسجل."
+                            "خدمة عادية من غير إشعار. أندرويد أو واجهة الشركة ممكن يوقفوها، والنبضة الدورية لا تضمن إعادة تشغيلها. استخدم الوضع الظاهر لو محتاج اعتمادية أعلى."
                         ServiceMode.VISIBLE ->
                             "خدمة ظاهرة بإشعار ثابت. دي الأضمن إن الأوامر توصل على طول، بس هتظهر في شريط الإشعارات وفي قائمة النشاط في الخلفية."
                         ServiceMode.SCHEDULED ->
@@ -340,7 +340,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("مدير الجهاز", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (snapshot.deviceAdmin) "مفعّل" else "مش مفعّل — من غيره مفيش قفل ولا منع إلغاء تثبيت",
+                        if (snapshot.deviceAdmin) "مفعّل" else "مش مفعّل — القفل والمسح عن بُعد مش هيشتغلوا. مدير الجهاز لا يمنع إلغاء التثبيت نهائيًا.",
                         color = if (snapshot.deviceAdmin) VigilColors.Ok else VigilColors.Warn,
                         style = MaterialTheme.typography.bodySmall,
                     )
