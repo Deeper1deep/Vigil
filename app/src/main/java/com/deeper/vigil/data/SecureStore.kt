@@ -6,21 +6,20 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /**
- * Preferences backed by the Android Keystore, for the things that must not sit in plain text:
- * the bot token, the alert email, and the lock code hash.
+ * Keystore-backed storage for credentials and authentication material.
  *
- * If the keystore cannot be used the store falls back to plain preferences and says so, so the
- * app can warn instead of pretending the secrets are protected.
+ * Fail closed: if encryption is unavailable, secrets are neither read from nor written to a
+ * plaintext fallback. Any legacy fallback file is deleted rather than silently trusted.
  */
 class SecureStore(context: Context) {
 
     private val appContext = context.applicationContext
+    private val securePreferences: SharedPreferences?
 
-    val prefs: SharedPreferences
     val encrypted: Boolean
 
     init {
-        val secure = runCatching {
+        securePreferences = runCatching {
             val masterKey = MasterKey.Builder(appContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()
@@ -32,15 +31,23 @@ class SecureStore(context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
         }.getOrNull()
+        encrypted = securePreferences != null
 
-        encrypted = secure != null
-        prefs = secure ?: appContext.getSharedPreferences(FILE_FALLBACK, Context.MODE_PRIVATE)
+        if (!encrypted) {
+            // Remove data written by older versions that fell back to plaintext preferences.
+            runCatching { appContext.deleteSharedPreferences(FILE_FALLBACK) }
+        }
     }
 
-    fun get(key: String): String = prefs.getString(key, "").orEmpty()
+    fun get(key: String): String =
+        securePreferences?.getString(key, "").orEmpty()
 
     fun put(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
+        checkNotNull(securePreferences) {
+            "Secure storage is unavailable; refusing to persist secrets in plaintext"
+        }.edit().putString(key, value).commit().also { saved ->
+            check(saved) { "Unable to persist encrypted secret" }
+        }
     }
 
     private companion object {
