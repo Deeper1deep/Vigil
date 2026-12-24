@@ -53,3 +53,5 @@ The Telegram card says which part is missing: no token, no network, token reject
 Ring plays a real sound now, falls back to a generated tone, and the reply reports the alarm volume and the DND state.
 
 Settings shows a diagnostics report of every dependency, and /diag returns the same text.
+
+Dead mode returns when the phone is taken away from it, and the code pad hides behind three taps on an inert lock icon.
