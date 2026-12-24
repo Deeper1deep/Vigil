@@ -151,6 +151,7 @@ private fun VigilApp() {
     }
 
     LaunchedEffect(Unit) {
+        com.deeper.vigil.evidence.EvidenceDeliveryScheduler.ensureScheduled(context)
         if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
     }
 
