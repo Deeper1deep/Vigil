@@ -12,10 +12,8 @@ import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.service.VigilService
 
 /**
- * The heartbeat that a real anti-theft app needs: Samsung and stock Android both kill background
- * services, and with the notification hidden there is nothing keeping Vigil alive. Every fifteen
- * minutes this checks whether the service is running and starts it again if it is not, and it
- * records that it had to, so the diagnostics screen can show the truth.
+ * Best-effort heartbeat. The alarm is inexact, OEM policy may defer it, and Android may block a
+ * background service restart. It improves recovery chances but cannot guarantee continuous uptime.
  */
 class HeartbeatReceiver : BroadcastReceiver() {
 
