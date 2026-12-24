@@ -170,7 +170,8 @@ object CommandHandler {
             }
 
             else -> {
-                log(context, "أمر مش معروف", rawCommand, actor)
+                // Never persist arbitrary command arguments; they may contain credentials.
+                log(context, "أمر مش معروف", "أمر غير معروف: /$command", actor)
                 "أمر مش معروف: /$command"
             }
         }
