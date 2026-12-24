@@ -59,6 +59,8 @@ fun HomeScreen(
     ) {
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
+            VigilMark(Modifier.size(34.dp))
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("Vigil", color = VigilColors.Text, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
                 Text("Galaxy A35", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
