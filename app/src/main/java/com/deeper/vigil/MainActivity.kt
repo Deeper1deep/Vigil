@@ -59,13 +59,16 @@ class MainActivity : ComponentActivity() {
             VigilTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     val settings = remember { VigilSettings(this) }
+                    // Read the protected hash before checking availability: a decryption failure
+                    // during this read must flip the store to unavailable before UI routing.
+                    val hasLockCode = settings.hasLockCode
                     var unlocked by remember { mutableStateOf(AppSession.unlocked) }
                     // The dial code only finds the app. Getting in still needs the owner's code,
                     // otherwise anyone holding the phone could change the PIN, the bot token and
                     // the trusted contacts.
                     if (!settings.secureStorageAvailable) {
                         SecureStorageUnavailableScreen()
-                    } else if (settings.hasLockCode && !unlocked) {
+                    } else if (hasLockCode && !unlocked) {
                         LockScreen(
                             onUnlocked = { breakIn ->
                                 AppSession.unlocked = true
