@@ -35,6 +35,7 @@ class VigilService : Service() {
     private var ticker: Thread? = null
 
     private var silentMode = false
+    private var startupAborted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -58,13 +59,17 @@ class VigilService : Service() {
                 "من غير صلاحية الإشعارات الخدمة بتتقفل، والأوامر مش هتوصل. افتح إعدادات التطبيق واسمح بالإشعارات.",
                 "التليفون",
             )
+            startupAborted = true
             stopSelf()
             return
         }
         com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
         if (mode == com.deeper.vigil.data.ServiceMode.VISIBLE) {
             createChannel()
-            if (!startForegroundSafely()) return
+            if (!startForegroundSafely()) {
+                startupAborted = true
+                return
+            }
         } else {
             // Silent mode is not a foreground service. Android/OEM policy may stop it and may
             // block a background restart; the heartbeat is best-effort only.
@@ -206,6 +211,10 @@ class VigilService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (startupAborted) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (VigilSettings(this).serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
             stopSelf(startId)
             return START_NOT_STICKY
