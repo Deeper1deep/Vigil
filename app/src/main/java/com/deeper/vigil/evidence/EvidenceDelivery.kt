@@ -1,7 +1,10 @@
 package com.deeper.vigil.evidence
 
 import android.content.Context
+import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.notify.EmailAttachment
+import com.deeper.vigil.notify.EmailSender
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -10,7 +13,7 @@ import java.net.URL
 import java.util.UUID
 
 /**
- * Uploads owner-selected evidence files to the owner's private Telegram chat.
+ * Uploads owner-selected evidence files to configured owner destinations.
  * Call from a worker/background thread. No media is captured by this class.
  */
 object EvidenceDelivery {
@@ -18,20 +21,78 @@ object EvidenceDelivery {
     fun deliverPending(context: Context): EvidenceDeliverySummary {
         val appContext = context.applicationContext
         val settings = VigilSettings(appContext)
+        val contacts = TrustedContacts(appContext)
         val token = settings.telegramBotToken
-        val chatId = settings.ownerChatId.ifEmpty { return EvidenceDeliverySummary(0, 0, "Owner Telegram chat is not paired") }
-        if (token.isBlank()) return EvidenceDeliverySummary(0, 0, "Telegram bot token is missing")
+        val chatId = settings.ownerChatId
+        val telegramTarget = if (token.isNotBlank() && chatId.isNotBlank()) "telegram:$chatId" else null
+        val emailRecipients = if (settings.emailConfigured) {
+            buildList {
+                if (settings.alertEmail.isNotBlank()) add(settings.alertEmail)
+                addAll(contacts.emails())
+            }.distinct()
+        } else {
+            emptyList()
+        }
+        val emailTarget = emailRecipients.takeIf { it.isNotEmpty() }
+            ?.let { "email:${it.sorted().joinToString(",")}" }
+        val targets = listOfNotNull(telegramTarget, emailTarget)
+        if (targets.isEmpty()) {
+            return EvidenceDeliverySummary(0, 0, "No owner Telegram chat or email destination is configured")
+        }
 
         val store = EvidenceStore(appContext)
         var delivered = 0
         var failed = 0
         store.pending().forEach { record ->
-            try {
-                val file = store.fileFor(record) ?: throw IOException("Evidence file is missing or changed")
-                sendDocument(token, chatId, file, record)
-                if (store.markDelivered(record.id)) delivered++
+            var hadFailure = false
+            val file = try {
+                store.fileFor(record) ?: throw IOException("Evidence file is missing or changed")
             } catch (error: Exception) {
-                store.markFailed(record.id, error.message ?: "Upload failed")
+                store.markFailed(record.id, error.message ?: "Evidence file unavailable")
+                failed++
+                return@forEach
+            }
+
+            if (telegramTarget != null && telegramTarget !in record.deliveredTargets) {
+                try {
+                    sendDocument(token, chatId, file, record)
+                    store.markTargetDelivered(record.id, telegramTarget)
+                } catch (error: Exception) {
+                    store.markFailed(record.id, error.message ?: "Telegram upload failed")
+                    hadFailure = true
+                }
+            }
+
+            if (emailTarget != null && emailTarget !in record.deliveredTargets) {
+                try {
+                    EmailSender.sendWithAttachment(
+                        from = settings.smtpUser,
+                        appPassword = settings.smtpPassword,
+                        recipients = emailRecipients,
+                        subject = "Vigil evidence — ${record.eventId}",
+                        body = "Vigil evidence file\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}",
+                        attachment = EmailAttachment(
+                            file = file,
+                            mimeType = record.mediaType.mimeType,
+                            fileName = record.fileName,
+                        ),
+                    )
+                    store.markTargetDelivered(record.id, emailTarget)
+                } catch (error: Exception) {
+                    store.markFailed(record.id, error.message ?: "Email upload failed")
+                    hadFailure = true
+                }
+            }
+
+            val updated = store.list().firstOrNull { it.id == record.id }
+            val allTargetsDelivered = updated != null && targets.all { it in updated.deliveredTargets }
+            if (allTargetsDelivered) {
+                store.markDelivered(record.id)
+                delivered++
+            } else if (hadFailure) {
+                failed++
+            } else {
+                store.markFailed(record.id, "One or more destinations are not configured")
                 failed++
             }
         }
