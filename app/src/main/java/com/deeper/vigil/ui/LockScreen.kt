@@ -60,9 +60,11 @@ fun LockScreen(
     val detector = remember { BreakInDetector() }
     val codeHash = remember { settings.lockCodeHash }
 
+    val codeLength = remember { settings.lockCodeLength }
     var entered by remember { mutableStateOf("") }
-    var attempts by remember { mutableStateOf(0) }
+    var attempts by remember { mutableStateOf(settings.lockAttempts) }
     var message by remember { mutableStateOf("") }
+    var lockedUntil by remember { mutableStateOf(settings.lockoutUntil) }
 
     Column(
         Modifier
@@ -126,7 +128,7 @@ fun LockScreen(
         Text("اكتب كود القفل", color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            repeat(4) { index ->
+            repeat(codeLength) { index ->
                 Box(
                     Modifier
                         .size(12.dp)
@@ -151,23 +153,41 @@ fun LockScreen(
                                 .background(Color(0x0DFFFFFF))
                                 .border(1.dp, VigilColors.Line, RoundedCornerShape(16.dp))
                                 .clickableNoRipple {
-                                    if (key == "⌫") {
-                                        if (entered.isNotEmpty()) entered = entered.dropLast(1)
-                                    } else {
-                                        if (entered.length < 4) entered += key
-                                        if (entered.length == 4) {
-                                            if (codeHash.isNotEmpty() && SecretHash.verify(entered, codeHash)) {
-                                                val event = detector.onUnlocked()
-                                                if (event != null) {
-                                                    onUnlocked(true)
+                                    val now = System.currentTimeMillis()
+                                    when {
+                                        now < lockedUntil -> {
+                                            message = "التليفون مقفول لحد ${formatTime(lockedUntil)}"
+                                        }
+                                        key == "⌫" -> {
+                                            if (entered.isNotEmpty()) entered = entered.dropLast(1)
+                                        }
+                                        else -> {
+                                            if (entered.length < codeLength) entered += key
+                                            if (entered.length == codeLength) {
+                                                if (codeHash.isNotEmpty() && SecretHash.verify(entered, codeHash)) {
+                                                    // Survives a restart: a fresh screen cannot reset the count.
+                                                    settings.lockAttempts = 0
+                                                    settings.lockoutUntil = 0L
+                                                    lockedUntil = 0L
+                                                    val event = detector.onUnlocked()
+                                                    onUnlocked(event != null)
                                                 } else {
-                                                    onUnlocked(false)
+                                                    val next = settings.lockAttempts + 1
+                                                    settings.lockAttempts = next
+                                                    attempts = next
+                                                    entered = ""
+                                                    if (next >= MAX_ATTEMPTS) {
+                                                        // Each round of five wrong tries waits longer than the last.
+                                                        val waitMinutes = minOf(60L, 1L shl (next - MAX_ATTEMPTS).coerceIn(0, 6))
+                                                        val until = System.currentTimeMillis() + waitMinutes * 60_000L
+                                                        settings.lockoutUntil = until
+                                                        lockedUntil = until
+                                                        message = ""
+                                                        onHardLock(next)
+                                                    } else {
+                                                        message = "محاولة $next من $MAX_ATTEMPTS"
+                                                    }
                                                 }
-                                            } else {
-                                                attempts = detector.onFailedAttempt()
-                                                entered = ""
-                                                message = if (attempts >= 5) "" else "محاولة $attempts من 5"
-                                                if (attempts >= 5) onHardLock(attempts)
                                             }
                                         }
                                     }
@@ -184,7 +204,11 @@ fun LockScreen(
 
         Spacer(Modifier.height(4.dp))
         Text(
-            if (codeHash.isEmpty()) "الكود مش متظبط — ظبطه من الإعدادات" else message.ifEmpty { "بعد 5 محاولات التليفون هيتقفل خلاص" },
+            when {
+                codeHash.isEmpty() -> "الكود مش متظبط — ظبطه من الإعدادات"
+                System.currentTimeMillis() < lockedUntil -> message
+                else -> message.ifEmpty { "بعد $MAX_ATTEMPTS محاولات التليفون هيتقفل خلاص" }
+            },
             color = VigilColors.Bad,
             style = MaterialTheme.typography.bodySmall,
             textAlign = TextAlign.Center,
@@ -197,6 +221,8 @@ fun LockScreen(
         )
     }
 }
+
+private const val MAX_ATTEMPTS = 5
 
 fun formatTime(at: Long): String =
     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))

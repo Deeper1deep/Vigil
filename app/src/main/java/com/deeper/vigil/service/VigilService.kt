@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.telephony.TelephonyManager
 import com.deeper.vigil.MainActivity
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.location.LocationHelper
 import com.deeper.vigil.net.TelegramBot
 import com.deeper.vigil.notify.AlertDispatcher
 import com.deeper.vigil.security.AdminActions
@@ -26,6 +27,8 @@ class VigilService : Service() {
 
     private var bot: TelegramBot? = null
     private var simReceiver: BroadcastReceiver? = null
+    private var systemReceiver: BroadcastReceiver? = null
+    private var ticker: Thread? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -35,6 +38,78 @@ class VigilService : Service() {
         startForeground(NOTIFICATION_ID, buildNotification())
         startBotIfConfigured()
         watchSim()
+        watchSystem()
+        checkRoot()
+        startTicker()
+    }
+
+    /** Airplane mode and a dying battery both leave a trail, even when the radio is off. */
+    private fun watchSystem() {
+        if (systemReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_AIRPLANE_MODE_CHANGED -> {
+                        val on = intent.getBooleanExtra("state", false)
+                        if (on) {
+                            AlertDispatcher.dispatch(
+                                this@VigilService,
+                                "وضع الطيران اتفتح",
+                                "الشبكة اتقفلت على التليفون. التنبيه هيتأخر لحد ما ترجع.",
+                                "التليفون",
+                            )
+                        } else {
+                            AlertDispatcher.flushQueue(this@VigilService)
+                        }
+                    }
+                    Intent.ACTION_BATTERY_LOW -> {
+                        val where = LocationHelper.describe(LocationHelper.lastKnown(this@VigilService))
+                        AlertDispatcher.dispatch(this@VigilService, "البطارية على وشك تخلص", where, "التليفون")
+                    }
+                }
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED)
+            addAction(Intent.ACTION_BATTERY_LOW)
+        }
+        runCatching { registerReceiver(receiver, filter) }
+        systemReceiver = receiver
+    }
+
+    /** Best effort: looks for the usual root markers, and says so if it finds any. */
+    private fun checkRoot() {
+        val markers = listOf(
+            "/system/app/Superuser.apk", "/sbin/su", "/system/bin/su", "/system/xbin/su",
+            "/data/local/xbin/su", "/data/local/bin/su", "/system/sd/xbin/su",
+            "/system/bin/failsafe/su", "/data/local/su", "/su/bin/su",
+        )
+        val binary = markers.any { path -> runCatching { java.io.File(path).exists() }.getOrDefault(false) }
+        val magisk = runCatching {
+            java.io.File("/sbin/.magisk").exists() || java.io.File("/data/adb/magisk").exists()
+        }.getOrDefault(false)
+        if (binary || magisk) {
+            AlertDispatcher.dispatch(
+                this,
+                "علامات روت على التليفون",
+                "فيه ملفات روت ظاهرة. الحماية ممكن تكون اتكسرت.",
+                "التليفون",
+            )
+        }
+    }
+
+    /** Retries anything queued while the phone had no connection. */
+    private fun startTicker() {
+        if (ticker != null) return
+        ticker = Thread({
+            while (true) {
+                runCatching { AlertDispatcher.flushQueue(this) }
+                runCatching { Thread.sleep(120_000) }
+            }
+        }, "vigil-flush").apply {
+            isDaemon = true
+            start()
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -148,6 +223,7 @@ class VigilService : Service() {
     override fun onDestroy() {
         bot?.stop()
         simReceiver?.let { runCatching { unregisterReceiver(it) } }
+        systemReceiver?.let { runCatching { unregisterReceiver(it) } }
         super.onDestroy()
     }
 

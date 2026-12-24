@@ -4,6 +4,7 @@ import android.content.Context
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.TrustedContacts
+import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.CommandHandler
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -11,7 +12,10 @@ import java.net.URL
 
 /**
  * Long polling against the Telegram Bot API.
- * Only the owner and the trusted Telegram contacts get a reply; anyone else is ignored.
+ *
+ * Commands are accepted only from the owner, and only in a private one-to-one chat. A group or a
+ * channel is refused outright, because a reply there would show the phone's location and status
+ * to everyone in it. Anyone else is logged and ignored.
  */
 class TelegramBot(private val context: Context, private val token: String) {
 
@@ -36,7 +40,8 @@ class TelegramBot(private val context: Context, private val token: String) {
     private fun poll() {
         val contacts = TrustedContacts(context)
         val log = EventLog(context)
-        var offset = 0L
+        val settings = VigilSettings(context)
+        var offset = settings.telegramOffset
 
         while (running) {
             val updates = try {
@@ -47,13 +52,20 @@ class TelegramBot(private val context: Context, private val token: String) {
             }
             for (update in updates) {
                 offset = maxOf(offset, update.updateId + 1)
+                // Persist the offset first: a restart must not replay /lock, /dead or /wipe.
+                settings.telegramOffset = offset
                 val text = update.text
                 if (text.isNullOrBlank() || !text.startsWith("/")) continue
 
+                if (!update.isPrivateChat) {
+                    log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", text, update.chatId))
+                    continue
+                }
                 if (!contacts.canCommand(update.senderId)) {
                     log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", text, update.senderId))
                     continue
                 }
+                if (update.senderId == contacts.ownerTelegramId) settings.ownerChatId = update.chatId
 
                 val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
                     .getOrElse { "حصل خطأ: ${it.message}" }
@@ -68,6 +80,7 @@ class TelegramBot(private val context: Context, private val token: String) {
         val senderId: String,
         val chatId: String,
         val text: String?,
+        val isPrivateChat: Boolean,
     )
 
     private fun getUpdates(offset: Long): List<Update> {
@@ -86,6 +99,7 @@ class TelegramBot(private val context: Context, private val token: String) {
                 senderId = from.optString("id"),
                 chatId = chat.optString("id"),
                 text = message.optString("text").takeIf { it.isNotEmpty() },
+                isPrivateChat = chat.optString("type") == "private",
             )
         }
         return out

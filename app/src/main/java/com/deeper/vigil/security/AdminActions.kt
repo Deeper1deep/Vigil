@@ -13,11 +13,12 @@ object AdminActions {
     private fun dpm(context: Context): DevicePolicyManager? =
         context.getSystemService(DevicePolicyManager::class.java)
 
-    /** Locks the screen right now. Needs device admin; returns false when it isn't active. */
+    /** Locks the screen right now. Returns false when device admin is off or the call fails. */
     fun lockNow(context: Context): Boolean {
-        if (!isDeviceAdmin(context)) return false
+        val manager = dpm(context) ?: return false
+        if (!manager.isAdminActive(adminComponent(context))) return false
         return runCatching {
-            dpm(context)?.lockNow()
+            manager.lockNow()
             true
         }.getOrDefault(false)
     }
@@ -25,9 +26,10 @@ object AdminActions {
     /** Wipes the phone. Irreversible, and it takes Vigil with it. */
     fun wipe(context: Context, confirm: Boolean): Boolean {
         if (!confirm) return false
-        if (!isDeviceAdmin(context)) return false
+        val manager = dpm(context) ?: return false
+        if (!manager.isAdminActive(adminComponent(context))) return false
         return runCatching {
-            dpm(context)?.wipeData(0)
+            manager.wipeData(0)
             true
         }.getOrDefault(false)
     }

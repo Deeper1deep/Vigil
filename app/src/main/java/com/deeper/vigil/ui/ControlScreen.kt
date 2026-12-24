@@ -177,25 +177,10 @@ fun ControlScreen() {
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "الصور بتترفع لوحدها. تليجرام جاهز على طول، وجوجل درايف محتاج تسجيل دخول بحسابك مرة واحدة.",
+                    "نسخة الصور لسه مش في النسخة دي، ومش هنعرض زرار من غير وظيفة وراه.",
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OptionChip("تليجرام", backup == BackupTarget.TELEGRAM) {
-                        settings.backupTarget = BackupTarget.TELEGRAM; backup = BackupTarget.TELEGRAM
-                    }
-                    OptionChip("درايف", backup == BackupTarget.DRIVE) {
-                        settings.backupTarget = BackupTarget.DRIVE; backup = BackupTarget.DRIVE
-                    }
-                    OptionChip("الاتنين", backup == BackupTarget.BOTH) {
-                        settings.backupTarget = BackupTarget.BOTH; backup = BackupTarget.BOTH
-                    }
-                    OptionChip("مقفول", backup == BackupTarget.OFF) {
-                        settings.backupTarget = BackupTarget.OFF; backup = BackupTarget.OFF
-                    }
-                }
             }
         }
 

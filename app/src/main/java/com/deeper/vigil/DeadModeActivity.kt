@@ -1,6 +1,10 @@
 package com.deeper.vigil
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -39,16 +43,41 @@ import com.deeper.vigil.ui.theme.VigilColors
 
 /**
  * Dead mode: a black screen that does nothing. Five taps in the top corner reveal the code box,
- * and only the owner's code gets out.
+ * and only the owner's code gets out. It is a decoy, not a kiosk: Home and Recents still work on a
+ * phone that is not device-owned. It does close itself the moment /normal arrives.
  */
 class DeadModeActivity : ComponentActivity() {
 
+    private var offReceiver: BroadcastReceiver? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // lockNow() usually runs first, so the screen has to be allowed over the keyguard.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                finish()
+            }
+        }
+        runCatching {
+            registerReceiver(receiver, IntentFilter(ACTION_DEAD_MODE_OFF), Context.RECEIVER_NOT_EXPORTED)
+        }
+        offReceiver = receiver
+
+        if (!VigilSettings(this).deadMode) {
+            finish()
+            return
+        }
+
         setContent {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
-                BackHandler(enabled = true) { /* dead mode is not dismissible with back */ }
+                BackHandler(enabled = true) { /* Back does nothing here; Home and Recents still work */ }
                 DeadScreen(onExit = {
                     VigilSettings(this@DeadModeActivity).deadMode = false
                     finish()
@@ -56,10 +85,21 @@ class DeadModeActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onDestroy() {
+        offReceiver?.let { runCatching { unregisterReceiver(it) } }
+        offReceiver = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_DEAD_MODE_OFF = "com.deeper.vigil.DEAD_MODE_OFF"
+    }
 }
 
 @Composable
 private fun DeadScreen(onExit: () -> Unit) {
+
     val context = LocalContext.current
     val settings = remember { VigilSettings(context) }
     var taps by remember { mutableIntStateOf(0) }

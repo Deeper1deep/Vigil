@@ -48,6 +48,9 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var smtpPassword by remember { mutableStateOf("") }
     var hasSmtpPassword by remember { mutableStateOf(settings.smtpPassword.isNotEmpty()) }
     var saved by remember { mutableStateOf(false) }
+    var wipeCode by remember { mutableStateOf("") }
+    var hasWipe by remember { mutableStateOf(settings.hasWipeCode) }
+    var error by remember { mutableStateOf("") }
 
     Column(
         Modifier
@@ -65,10 +68,26 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = lockCode,
-                    onValueChange = { value -> lockCode = value.filter { it.isDigit() }.take(6) },
+                    onValueChange = { value -> lockCode = value.filter { it.isDigit() }.take(8) },
                     label = { Text(if (hasCode) "كود جديد (سيب مكانه فاضي لو مش عايز تغيّره)" else "كود القفل") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    supportingText = { Text("من 4 لـ 8 أرقام", color = VigilColors.TextTertiary) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = wipeCode,
+                    onValueChange = { value -> wipeCode = value.filter { it.isDigit() }.take(8) },
+                    label = {
+                        Text(
+                            if (hasWipe) "كود المسح (متخزن — سيبه فاضي لو مش عايز تغيّره)"
+                            else "كود المسح — كود تاني غير كود القفل"
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    supportingText = { Text("المسح عن بعد بيطلب الكود دا، مش كود القفل", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
@@ -140,10 +159,26 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
                 PrimaryButton(text = "حفظ", onClick = {
+                    error = ""
+                    if (lockCode.isNotBlank() && lockCode.length !in 4..8) {
+                        error = "كود القفل لازم يكون من 4 لـ 8 أرقام."
+                    } else if (wipeCode.isNotBlank() && wipeCode.length !in 4..8) {
+                        error = "كود المسح لازم يكون من 4 لـ 8 أرقام."
+                    } else {
                     if (lockCode.isNotBlank()) {
                         settings.lockCodeHash = SecretHash.hash(lockCode)
+                        settings.lockCodeLength = lockCode.length
+                        settings.lockAttempts = 0
+                        settings.lockoutUntil = 0L
                         hasCode = true
                         lockCode = ""
+                    }
+                    if (wipeCode.isNotBlank()) {
+                        settings.wipeCodeHash = SecretHash.hash(wipeCode)
+                        settings.wipeFailures = 0
+                        settings.wipeLockedUntil = 0L
+                        hasWipe = true
+                        wipeCode = ""
                     }
                     settings.ownerPhone = phone
                     settings.rewardText = reward
@@ -157,7 +192,12 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     }
                     if (token.isNotEmpty()) VigilService.start(context)
                     saved = true
+                    }
                 })
+                if (error.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(error, color = VigilColors.Bad, style = MaterialTheme.typography.bodySmall)
+                }
                 if (saved) {
                     Spacer(Modifier.height(8.dp))
                     Text("اتحفظ", color = VigilColors.Ok, style = MaterialTheme.typography.bodySmall)

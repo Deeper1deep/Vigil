@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.media.RingtoneManager
 import android.os.BatteryManager
 import com.deeper.vigil.DeadModeActivity
+import android.content.IntentFilter
 import com.deeper.vigil.LockActivity
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.location.LocationHelper
@@ -24,14 +25,28 @@ object CommandHandler {
         return when (command) {
             "lock" -> {
                 settings.lockScreenArmed = true
-                AdminActions.lockNow(context)
-                runCatching {
+                val locked = AdminActions.lockNow(context)
+                val shown = runCatching {
                     context.startActivity(
                         Intent(context, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
+                    true
+                }.getOrDefault(false)
+                log(
+                    context,
+                    "قفل عن بعد",
+                    when {
+                        locked && shown -> "الشاشة اتقفلت وشاشة القفل ظهرت"
+                        shown -> "شاشة القفل ظهرت، لكن قفل الشاشة نفسه ماشتغلش (مدير الجهاز مش مفعّل)"
+                        else -> "ماعرفتش أعرض شاشة القفل"
+                    },
+                    actor,
+                )
+                when {
+                    locked && shown -> "اتقفل ✅"
+                    shown -> "شاشة القفل ظهرت. قفل الشاشة نفسه ماشتغلش لأن مدير الجهاز مش مفعّل."
+                    else -> "ماعرفتش أقفل التليفون. اتأكد إن مدير الجهاز مفعّل، وإن التليفون مش في وضع مشغول."
                 }
-                log(context, "قفل عن بعد", "التليفون اتقفل من أمر", actor)
-                "اتقفل ✅"
             }
 
             "ring" -> {
@@ -52,34 +67,70 @@ object CommandHandler {
 
             "dead" -> {
                 settings.deadMode = true
-                AdminActions.lockNow(context)
-                runCatching {
+                val locked = AdminActions.lockNow(context)
+                val shown = runCatching {
                     context.startActivity(
                         Intent(context, DeadModeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     )
+                    true
+                }.getOrDefault(false)
+                log(context, "وضع ميت", if (shown) "الشاشة بقت سودة" else "الشاشة السودة مظهرتش", actor)
+                if (shown) {
+                    "الوضع الميت شغال. للخروج: /normal" + if (locked) "" else " (قفل الشاشة نفسه ماشتغلش)"
+                } else {
+                    "ماعرفتش أعرض الشاشة السودة. جرّب تاني والتليفون مفتوح."
                 }
-                log(context, "وضع ميت", "الشاشة بقت سودة", actor)
-                "الوضع الميت شغال. للخروج: /normal"
             }
 
             "normal" -> {
                 settings.deadMode = false
                 settings.lockScreenArmed = false
+                // Tell a running dead-mode screen to close itself; the flag alone would leave it black.
+                context.sendBroadcast(
+                    Intent(DeadModeActivity.ACTION_DEAD_MODE_OFF).setPackage(context.packageName)
+                )
+                runCatching {
+                    context.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+                }
                 log(context, "رجوع للوضع الطبيعي", "الوضع الميت اتقفل", actor)
                 "رجعت طبيعي ✅"
             }
 
             "wipe" -> {
-                val code = parts.getOrNull(2).orEmpty()
-                if (argument != "confirm" || code.isEmpty()) {
-                    "الأمر دا بيمسح كل حاجة على التليفون ومش بيتفك.\nلو متأكد ابعت: /wipe confirm <كود القفل>"
-                } else if (!SecretHash.verify(code, settings.lockCodeHash)) {
-                    log(context, "محاولة مسح بكود غلط", "الأمر اترفض", actor)
-                    "الكود غلط. المسح مابدأش."
+                val now = System.currentTimeMillis()
+                if (settings.wipeLockedUntil > now) {
+                    "المسح مقفول مؤقتًا بعد محاولات كتير. جرّب بعد ${(settings.wipeLockedUntil - now) / 60_000L + 1} دقيقة."
+                } else if (!settings.hasWipeCode) {
+                    "مفيش كود مسح متظبط في الإعدادات، والمسح مش هيتنفذ من غير كود مخصص ليه."
                 } else {
-                    val started = AdminActions.wipe(context, confirm = true)
-                    log(context, "مسح عن بعد", if (started) "بدأ المسح" else "المسح مابدأش — مدير الجهاز مش مفعّل", actor)
-                    if (started) "المسح بدأ." else "المسح مابدأش: مدير الجهاز مش مفعّل."
+                    val code = parts.getOrNull(2).orEmpty()
+                    if (argument != "confirm" || code.isEmpty()) {
+                        "الأمر دا بيمسح كل حاجة على التليفون ومش بيتفك.\nلو متأكد ابعت: /wipe confirm <كود المسح>"
+                    } else if (!SecretHash.verify(code, settings.wipeCodeHash)) {
+                        val failures = settings.wipeFailures + 1
+                        settings.wipeFailures = failures
+                        if (failures >= 3) {
+                            settings.wipeLockedUntil = now + 15 * 60_000L
+                            settings.wipeFailures = 0
+                        }
+                        AlertDispatcher.dispatch(
+                            context,
+                            "محاولة مسح بكود غلط",
+                            "محاولة رقم $failures من $actor",
+                            actor,
+                        )
+                        "الكود غلط. المسح مابدأش."
+                    } else {
+                        settings.wipeFailures = 0
+                        val started = AdminActions.wipe(context, confirm = true)
+                        log(
+                            context,
+                            "مسح عن بعد",
+                            if (started) "بدأ المسح" else "المسح مابدأش — مدير الجهاز مش مفعّل",
+                            actor,
+                        )
+                        if (started) "المسح بدأ." else "المسح مابدأش: مدير الجهاز مش مفعّل."
+                    }
                 }
             }
 

@@ -74,7 +74,54 @@ class VigilSettings(context: Context) {
         get() = prefs.getBoolean(KEY_ARMED, false)
         set(value) = prefs.edit().putBoolean(KEY_ARMED, value).apply()
 
+    /** How many digits the lock code has, so the lock screen knows when to check it. */
+    var lockCodeLength: Int
+        get() = prefs.getInt(KEY_CODE_LENGTH, 4).coerceIn(4, 8)
+        set(value) = prefs.edit().putInt(KEY_CODE_LENGTH, value).apply()
+
+    /** Wrong tries and the lockout deadline survive a restart, so the five-try lock cannot be reset. */
+    var lockAttempts: Int
+        get() = prefs.getInt(KEY_ATTEMPTS, 0)
+        set(value) = prefs.edit().putInt(KEY_ATTEMPTS, value).apply()
+
+    var lockoutUntil: Long
+        get() = prefs.getLong(KEY_LOCKOUT, 0L)
+        set(value) = prefs.edit().putLong(KEY_LOCKOUT, value).apply()
+
+    /** A second credential, separate from the lock code, for the irreversible remote wipe. */
+    var wipeCodeHash: String
+        get() = secure.get(KEY_WIPE_HASH)
+        set(value) = secure.put(KEY_WIPE_HASH, value)
+
+    val hasWipeCode: Boolean get() = wipeCodeHash.isNotEmpty()
+
+    var wipeFailures: Int
+        get() = prefs.getInt(KEY_WIPE_FAILURES, 0)
+        set(value) = prefs.edit().putInt(KEY_WIPE_FAILURES, value).apply()
+
+    var wipeLockedUntil: Long
+        get() = prefs.getLong(KEY_WIPE_LOCKED, 0L)
+        set(value) = prefs.edit().putLong(KEY_WIPE_LOCKED, value).apply()
+
+    /** Telegram update offset, persisted so commands are not replayed after a restart. */
+    var telegramOffset: Long
+        get() = prefs.getLong(KEY_TG_OFFSET, 0L)
+        set(value) = prefs.edit().putLong(KEY_TG_OFFSET, value).apply()
+
+    /** The owner's private chat with the bot. Commands from any other chat are refused. */
+    var ownerChatId: String
+        get() = prefs.getString(KEY_TG_CHAT, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_TG_CHAT, value.trim()).apply()
+
     private companion object {
+        const val KEY_CODE_LENGTH = "lock_code_length"
+        const val KEY_ATTEMPTS = "lock_attempts"
+        const val KEY_LOCKOUT = "lockout_until"
+        const val KEY_WIPE_HASH = "wipe_code_hash"
+        const val KEY_WIPE_FAILURES = "wipe_failures"
+        const val KEY_WIPE_LOCKED = "wipe_locked_until"
+        const val KEY_TG_OFFSET = "telegram_offset"
+        const val KEY_TG_CHAT = "telegram_owner_chat"
         const val KEY_BACKUP = "backup_target"
         const val KEY_BOT_TOKEN = "telegram_bot_token"
         const val KEY_EMAIL = "alert_email"

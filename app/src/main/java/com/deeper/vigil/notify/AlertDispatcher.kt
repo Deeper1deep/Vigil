@@ -1,6 +1,8 @@
 package com.deeper.vigil.notify
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.TrustedContacts
@@ -23,6 +25,12 @@ object AlertDispatcher {
     fun dispatch(context: Context, title: String, detail: String, actor: String = "التليفون") {
         val log = EventLog(context)
         log.add(LogEntry(System.currentTimeMillis(), title, detail, actor))
+
+        if (!isOnline(context)) {
+            // Nothing can leave the phone right now; keep it and send when the radio is back.
+            PendingAlerts(context).add(title, detail)
+            return
+        }
 
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
@@ -64,6 +72,23 @@ object AlertDispatcher {
                     .onFailure { log.add(LogEntry(System.currentTimeMillis(), "التنبيه مابعتش", it.message.orEmpty(), chatId)) }
             }
         }
+    }
+
+    fun isOnline(context: Context): Boolean {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = manager.activeNetwork ?: return false
+        val caps = manager.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }
+
+    /** Sends whatever was queued while the phone had no connection. */
+    fun flushQueue(context: Context) {
+        if (!isOnline(context)) return
+        val pending = PendingAlerts(context)
+        val items = pending.list()
+        if (items.isEmpty()) return
+        pending.clear()
+        items.forEach { item -> dispatch(context, item.title, item.detail, "التليفون (متأخر)") }
     }
 
     private fun sendTelegram(token: String, chatId: String, text: String) {
