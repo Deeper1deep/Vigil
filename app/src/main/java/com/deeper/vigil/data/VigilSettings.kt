@@ -181,7 +181,8 @@ class VigilSettings(context: Context) {
             if (!secure.encrypted) return "غير متاح"
             val existing = secure.get(KEY_SMS_SECRET)
             if (!secure.encrypted) return "غير متاح"
-            if (existing.isNotEmpty()) return existing
+            // Rotate legacy short secrets so upgraded installs receive the stronger format too.
+            if (existing.length >= 16) return existing
             val random = SecureRandom()
             val fresh = buildString {
                 repeat(16) {
