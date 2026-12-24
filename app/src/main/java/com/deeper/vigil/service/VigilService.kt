@@ -343,10 +343,7 @@ class VigilService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Best-effort restart request. Android may reject background service starts here.
-        val restart = Intent(applicationContext, VigilService::class.java)
-        runCatching {
-            startService(restart)
-        }.onFailure {
+        if (!VigilService.start(applicationContext)) {
             com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
         }
         super.onTaskRemoved(rootIntent)
@@ -374,10 +371,10 @@ class VigilService : Service() {
         private const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
         private const val EXTRA_SIM_STATE = "ss"
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
             val intent = Intent(context, VigilService::class.java)
             val visible = VigilSettings(context).serviceMode == com.deeper.vigil.data.ServiceMode.VISIBLE
-            runCatching {
+            return runCatching {
                 // Only the visible mode promises a foreground notification. Starting a foreground
                 // service and then not calling startForeground crashes the app on Android 8+.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && visible) {
@@ -385,7 +382,8 @@ class VigilService : Service() {
                 } else {
                     context.startService(intent)
                 }
-            }
+                true
+            }.getOrDefault(false)
         }
     }
 }
