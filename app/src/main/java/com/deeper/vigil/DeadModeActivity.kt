@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +53,7 @@ import com.deeper.vigil.ui.theme.VigilColors
 class DeadModeActivity : ComponentActivity() {
 
     private var offReceiver: BroadcastReceiver? = null
+    private var relaunches = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,6 +79,9 @@ class DeadModeActivity : ComponentActivity() {
             finish()
             return
         }
+        // Screen pinning where the phone allows it. Without device owner this is a request, not a
+        // guarantee, so the activity also comes straight back when it loses the foreground.
+        runCatching { startLockTask() }
 
         setContent {
             Box(Modifier.fillMaxSize().background(Color.Black)) {
@@ -86,6 +94,21 @@ class DeadModeActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        super.onPause()
+        val settings = VigilSettings(this)
+        if (!settings.deadMode || isFinishing) return
+        // Home, Recents and gestures all take the screen away; bring it back on top. Capped so a
+        // phone that refuses background starts cannot end up in an endless relaunch loop.
+        if (relaunches >= MAX_RELAUNCHES) return
+        relaunches += 1
+        val intent = Intent(this, DeadModeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        android.os.Handler(mainLooper).postDelayed({
+            if (VigilSettings(this).deadMode) runCatching { startActivity(intent) }
+        }, 300)
+    }
+
     override fun onDestroy() {
         offReceiver?.let { runCatching { unregisterReceiver(it) } }
         offReceiver = null
@@ -94,6 +117,7 @@ class DeadModeActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_DEAD_MODE_OFF = "com.deeper.vigil.DEAD_MODE_OFF"
+        private const val MAX_RELAUNCHES = 40
     }
 }
 
@@ -107,17 +131,26 @@ private fun DeadScreen(onExit: () -> Unit) {
     var code by remember { mutableStateOf("") }
 
     Box(Modifier.fillMaxSize()) {
+        // A plain lock icon that looks inert. Three taps open the code field; nothing on screen
+        // says so, because this screen is for the person holding a phone that is not theirs.
         Box(
             Modifier
                 .align(Alignment.TopEnd)
-                .padding(24.dp)
-                .width(90.dp)
-                .height(90.dp)
+                .padding(18.dp)
+                .size(64.dp)
                 .clickableNoRipple {
                     taps += 1
-                    if (taps >= 5) showCode = true
-                }
-        )
+                    if (taps >= 3) showCode = true
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = null,
+                tint = Color(0xFF141A22),
+                modifier = Modifier.size(26.dp),
+            )
+        }
 
         if (showCode) {
             Column(
@@ -125,7 +158,7 @@ private fun DeadScreen(onExit: () -> Unit) {
                 verticalArrangement = Arrangement.Center,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text("كود صاحب التليفون", color = Color(0xFF63718A), style = MaterialTheme.typography.bodySmall)
+                Text("", color = Color(0xFF0A0A0A), style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(12.dp))
                 BasicTextField(
                     value = code,
