@@ -106,9 +106,19 @@ object AlertDispatcher {
             readTimeout = 15_000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
-        connection.outputStream.use { it.write(body) }
-        val code = connection.responseCode
-        connection.disconnect()
-        if (code !in 200..299) error("telegram http $code")
+        try {
+            connection.outputStream.use { it.write(body) }
+            val code = connection.responseCode
+            val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                .orEmpty()
+            val accepted = runCatching { JSONObject(response).optBoolean("ok", false) }.getOrDefault(false)
+            if (code !in 200..299 || !accepted) {
+                error("Telegram rejected alert (HTTP $code)")
+            }
+        } finally {
+            connection.disconnect()
+        }
     }
 }
