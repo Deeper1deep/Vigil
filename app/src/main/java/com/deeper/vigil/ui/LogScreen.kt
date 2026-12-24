@@ -1,5 +1,9 @@
 package com.deeper.vigil.ui
 
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -9,14 +13,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.EventLog
+import com.deeper.vigil.evidence.EvidenceDelivery
+import com.deeper.vigil.evidence.EvidenceStore
 import com.deeper.vigil.ui.theme.VigilColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -27,6 +38,36 @@ import java.util.Locale
 fun LogScreen() {
     val context = LocalContext.current
     val entries = EventLog(context).list()
+    var evidenceBusy by remember { mutableStateOf(false) }
+    var evidenceStatus by remember { mutableStateOf("") }
+
+    val evidencePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null && !evidenceBusy) {
+            evidenceBusy = true
+            Thread({
+                val message = runCatching {
+                    val record = EvidenceStore(context).importFromUri(
+                        uri = uri,
+                        eventId = "manual-${System.currentTimeMillis()}",
+                        source = "owner_picker",
+                    )
+                    val result = EvidenceDelivery.deliverPending(context)
+                    if (result.delivered > 0) {
+                        "اتحفظ الملف واترسل على Telegram."
+                    } else {
+                        "اتحفظ الملف بأمان على الجهاز. ${result.message ?: "الإرسال فشل، وهيفضل في قائمة الانتظار."}"
+                    }
+                }.getOrElse { "تعذر حفظ الملف: ${it.message ?: "خطأ غير معروف"}" }
+                Handler(Looper.getMainLooper()).post {
+                    evidenceStatus = message
+                    evidenceBusy = false
+                }
+            }, "vigil-evidence-import").start()
+        }
+    }
+
     val dayFormat = SimpleDateFormat("d MMM", Locale.getDefault())
     val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
 
@@ -48,6 +89,35 @@ fun LogScreen() {
         }
         Spacer(Modifier.height(14.dp))
 
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                Text("الأدلة", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "اختار صورة أو فيديو أو ملف صوتي من منتقي Android. Vigil هيحفظ نسخة خاصة داخل التطبيق ويحاول إرسالها إلى شات المالك على Telegram. دي إضافة يدوية، مش تصوير تلقائي من شاشة القفل.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(10.dp))
+                Button(
+                    onClick = {
+                        evidencePicker.launch(
+                            arrayOf("image/jpeg", "image/png", "image/webp", "video/mp4", "audio/mp4", "audio/3gpp")
+                        )
+                    },
+                    enabled = !evidenceBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (evidenceBusy) "جاري حفظ وإرسال الدليل…" else "اختيار دليل وإرساله")
+                }
+                if (evidenceStatus.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(evidenceStatus, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
         if (entries.isEmpty()) {
             VigilCard(Modifier.fillMaxWidth()) {
                 Column {
