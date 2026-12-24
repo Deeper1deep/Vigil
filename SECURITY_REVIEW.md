@@ -38,3 +38,9 @@ This document records verified code changes and remaining work. It is not a clai
 7. Test release signing: signed only with the configured release keystore; otherwise unsigned.
 8. Run static analysis/dependency checks and inspect the final merged diff before any release.
 
+## CI status snapshot
+
+- The last completed successful CI run was [Build #87](https://github.com/Deeper1deep/Vigil/actions/runs/51687008258), on commit `b598f1acf4919fd73f54d550d48f5940edf07671`.
+- That run passed unit tests, Debug APK build, Release APK build, and artifact upload.
+- The branch has received additional security and retry changes after that commit. Those newer changes are **not yet CI-validated**. Run the `Build` workflow manually on `feature/intruder-detection-engine` before considering the branch ready.
+- The workflow now includes Android lint and labels unsigned release artifacts explicitly.
