@@ -54,6 +54,23 @@ class TelegramBot(private val context: Context, private val token: String) {
                 offset = maxOf(offset, update.updateId + 1)
                 // Persist the offset first: a restart must not replay /lock, /dead or /wipe.
                 settings.telegramOffset = offset
+                // The first private message is what tells the app who the owner is. This has to
+                // happen before the command check, and it must not depend on the message being a
+                // command: a plain "hi" or "/start" is enough, and the bot token itself is the
+                // secret that keeps strangers out.
+                if (update.isPrivateChat && update.senderId.isNotEmpty() && contacts.ownerTelegramId.isEmpty()) {
+                    contacts.ownerTelegramId = update.senderId
+                    settings.ownerChatId = update.chatId
+                    log.add(
+                        LogEntry(
+                            System.currentTimeMillis(),
+                            "اتعرف على صاحب التليفون",
+                            "الشات الخاص ${update.senderId} بقى صاحب الأوامر والتنبيهات.",
+                            update.senderId,
+                        )
+                    )
+                }
+
                 val text = update.text
                 if (text.isNullOrBlank() || !text.startsWith("/")) continue
 

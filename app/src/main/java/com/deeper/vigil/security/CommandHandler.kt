@@ -57,7 +57,7 @@ object CommandHandler {
                     if (rang) "التليفون بيرن بأعلى صوت" else "الرنة ماشتغلتش",
                     actor,
                 )
-                if (rang) "بيرن دلوقتي 🔔" else "ماعرفتش أشغّل الرنة. اتأكد من صلاحية الصوت."
+                if (rang) "بيرن دلوقتي 🔔\n$lastRingDetail" else "ماعرفتش أشغّل الرنة. اتأكد من صلاحيات الصوت والتليفون مش في وضع صامت كامل."
             }
 
             "loc" -> {
@@ -162,39 +162,97 @@ object CommandHandler {
         val previousFilter = if (hadDndAccess) notificationManager?.currentInterruptionFilter else null
         val previousAlarm = runCatching { audio.getStreamVolume(AudioManager.STREAM_ALARM) }.getOrNull()
 
-        return try {
-            if (hadDndAccess) {
-                runCatching {
-                    notificationManager?.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
-                }
-            }
+        if (hadDndAccess) {
             runCatching {
-                audio.setStreamVolume(
-                    AudioManager.STREAM_ALARM,
-                    audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),
-                    0,
-                )
+                notificationManager?.setInterruptionFilter(android.app.NotificationManager.INTERRUPTION_FILTER_ALL)
             }
-            val tone = runCatching {
-                RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM))
-            }.getOrNull() ?: return false
-            tone.play()
-            // Put the phone back the way it was once it has rung.
-            Thread {
-                runCatching { Thread.sleep(60_000) }
-                runCatching { tone.stop() }
-                if (previousAlarm != null) {
-                    runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, previousAlarm, 0) }
+        }
+        runCatching {
+            audio.setStreamVolume(
+                AudioManager.STREAM_ALARM,
+                audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),
+                0,
+            )
+        }
+        val alarmVolume = runCatching { audio.getStreamVolume(AudioManager.STREAM_ALARM) }.getOrDefault(-1)
+        val maxVolume = runCatching { audio.getStreamMaxVolume(AudioManager.STREAM_ALARM) }.getOrDefault(-1)
+
+        // Play it, do not just turn the volume up. Alarm stream first, then the ringtone, and a
+        // generated tone if the phone has no alarm sound set at all.
+        val stop = playAlarm(context)
+        if (stop == null) {
+            restore(audio, previousAlarm, notificationManager, hadDndAccess, previousFilter)
+            return false
+        }
+        Thread {
+            runCatching { Thread.sleep(60_000) }
+            runCatching { stop() }
+            restore(audio, previousAlarm, notificationManager, hadDndAccess, previousFilter)
+        }.apply { isDaemon = true }.start()
+        lastRingDetail = "الصوت: $alarmVolume من $maxVolume، وإذن عدم الإزعاج: " +
+            if (hadDndAccess) "ممنوح" else "مش ممنوح"
+        return true
+    }
+
+    /** Holds the last thing worth telling the owner about the ring, for the reply text. */
+    @Volatile
+    var lastRingDetail: String = ""
+
+    /** Starts the loudest sound this phone will make, and returns how to stop it. */
+    private fun playAlarm(context: Context): (() -> Unit)? {
+        val candidates = listOf(
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
+            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
+        ).filterNotNull()
+
+        for (uri in candidates) {
+            val played = runCatching {
+                android.media.MediaPlayer().apply {
+                    setAudioAttributes(
+                        android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setDataSource(context, uri)
+                    isLooping = true
+                    prepare()
+                    start()
                 }
-                if (hadDndAccess && previousFilter != null) {
-                    runCatching { notificationManager?.setInterruptionFilter(previousFilter) }
+            }.getOrNull()
+            if (played != null) {
+                return {
+                    runCatching { played.stop() }
+                    runCatching { played.release() }
                 }
-            }.apply { isDaemon = true }.start()
-            true
-        } catch (error: SecurityException) {
-            false
-        } catch (error: Exception) {
-            false
+            }
+        }
+
+        // Nothing to play on this phone: make a tone instead of failing silently.
+        return runCatching {
+            val tone = android.media.ToneGenerator(AudioManager.STREAM_ALARM, 100)
+            tone.startTone(android.media.ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 60_000)
+            val stopper: () -> Unit = {
+                runCatching { tone.stopTone() }
+                runCatching { tone.release() }
+            }
+            stopper
+        }.getOrNull()
+    }
+
+    private fun restore(
+        audio: AudioManager,
+        previousAlarm: Int?,
+        notificationManager: android.app.NotificationManager?,
+        hadDndAccess: Boolean,
+        previousFilter: Int?,
+    ) {
+        if (previousAlarm != null) {
+            runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, previousAlarm, 0) }
+        }
+        if (hadDndAccess && previousFilter != null) {
+            runCatching { notificationManager?.setInterruptionFilter(previousFilter) }
         }
     }
 
