@@ -33,6 +33,8 @@ import com.deeper.vigil.ui.SettingsScreen
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.notify.AlertDispatcher
 import com.deeper.vigil.security.AdminActions
+import com.deeper.vigil.service.VigilService
+import androidx.compose.runtime.LaunchedEffect
 import android.content.Intent
 import android.media.AudioManager
 import android.media.RingtoneManager
@@ -68,6 +70,10 @@ private fun VigilApp() {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
+        if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
     }
 
     Surface(Modifier.fillMaxSize(), color = VigilColors.Bg) {

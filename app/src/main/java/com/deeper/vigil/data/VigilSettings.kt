@@ -48,6 +48,11 @@ class VigilSettings(context: Context) {
         get() = prefs.getBoolean(KEY_DEAD, false)
         set(value) = prefs.edit().putBoolean(KEY_DEAD, value).apply()
 
+    /** The SIM operator the phone had when the owner set it up, to spot a swap. */
+    var lastSimName: String
+        get() = prefs.getString(KEY_SIM, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_SIM, value.trim()).apply()
+
     /** The lock screen has been armed by the owner or by a remote command. */
     var lockScreenArmed: Boolean
         get() = prefs.getBoolean(KEY_ARMED, false)
@@ -62,5 +67,6 @@ class VigilSettings(context: Context) {
         const val KEY_REWARD = "reward_text"
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"
+        const val KEY_SIM = "last_sim_name"
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.requestDeviceAdminIntent
+import com.deeper.vigil.service.VigilService
 import com.deeper.vigil.ui.theme.VigilColors
 
 @Composable
@@ -112,6 +113,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     settings.rewardText = reward
                     settings.telegramBotToken = token
                     settings.alertEmail = email
+                    if (token.isNotEmpty()) VigilService.start(context)
                     saved = true
                 }
                 if (saved) {
