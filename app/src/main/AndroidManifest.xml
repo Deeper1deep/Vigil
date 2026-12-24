@@ -81,6 +81,10 @@
         </receiver>
 
         <receiver
+            android:name=".security.HeartbeatReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".sms.SmsCommandReceiver"
             android:exported="true"
             android:permission="android.permission.BROADCAST_SMS">

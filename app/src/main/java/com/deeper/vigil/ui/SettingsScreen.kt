@@ -59,6 +59,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var iconNote by remember { mutableStateOf("") }
     val smsReady = hasSms(context)
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
+    var hideNotification by remember { mutableStateOf(settings.hideServiceNotification) }
 
     Column(
         Modifier
@@ -184,6 +185,27 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                         context.startActivity(appDetailsIntent(context))
                     })
                 }
+                Spacer(Modifier.height(14.dp))
+                SectionTitle("إشعار التشغيل", if (hideNotification) "مخفي" else "ظاهر")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (hideNotification) {
+                        "الإشعار مخفي على أقل درجة. أندرويد ممكن يقفل الخدمة، ونبضة كل ربع ساعة بترجّعها."
+                    } else {
+                        "الإشعار ظاهر وثابت في شريط الإشعارات، وأندرويد أقل عرضة إنه يقفل الخدمة."
+                    },
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(
+                    text = if (hideNotification) "خلي الإشعار ظاهر" else "خلي الإشعار مخفي",
+                    onClick = {
+                        hideNotification = !hideNotification
+                        settings.hideServiceNotification = hideNotification
+                        VigilService.start(context)
+                    },
+                )
                 Spacer(Modifier.height(14.dp))
                 SectionTitle("أيقونة التطبيق", if (hidden) "مخفية" else "ظاهرة")
                 Spacer(Modifier.height(6.dp))

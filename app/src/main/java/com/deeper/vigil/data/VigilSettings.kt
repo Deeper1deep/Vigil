@@ -89,6 +89,23 @@ class VigilSettings(context: Context) {
         get() = prefs.getString(KEY_BOT_USERNAME, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_BOT_USERNAME, value).apply()
 
+    /**
+     * True when the owner asked for no permanent notification. Android still requires a
+     * foreground notification, so it is posted on a minimum-importance, silent channel; the
+     * heartbeat below is what brings the service back when a phone kills it anyway.
+     */
+    var hideServiceNotification: Boolean
+        get() = prefs.getBoolean(KEY_HIDE_NOTIFICATION, true)
+        set(value) = prefs.edit().putBoolean(KEY_HIDE_NOTIFICATION, value).apply()
+
+    var serviceStartedAt: Long
+        get() = prefs.getLong(KEY_SERVICE_STARTED, 0L)
+        set(value) = prefs.edit().putLong(KEY_SERVICE_STARTED, value).apply()
+
+    var serviceRestarts: Int
+        get() = prefs.getInt(KEY_SERVICE_RESTARTS, 0)
+        set(value) = prefs.edit().putInt(KEY_SERVICE_RESTARTS, value).apply()
+
     /** True only when the owner chose to hide the launcher icon. Never a build default. */
     var hideLauncher: Boolean
         get() = prefs.getBoolean(KEY_HIDE_LAUNCHER, false)
@@ -182,6 +199,9 @@ class VigilSettings(context: Context) {
         const val KEY_BOT_USERNAME = "bot_username"
         const val KEY_SMS_RESTRICTED = "sms_restricted"
         const val KEY_PHONE_RESTRICTED = "phone_state_restricted"
+        const val KEY_HIDE_NOTIFICATION = "hide_service_notification"
+        const val KEY_SERVICE_STARTED = "service_started_at"
+        const val KEY_SERVICE_RESTARTS = "service_restarts"
         const val KEY_HIDE_LAUNCHER = "hide_launcher"
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"

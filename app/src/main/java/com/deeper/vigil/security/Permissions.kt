@@ -24,17 +24,19 @@ data class PermissionSnapshot(
     val notificationPolicy: Boolean = false,
     val sms: Boolean = false,
     val phoneState: Boolean = false,
+    val notifications: Boolean = false,
 ) {
     val grantedCount: Int
-        get() = listOf(deviceAdmin, backgroundLocation, batteryExempt, notificationPolicy, sms, phoneState)
-            .count { it }
+        get() = listOf(
+            deviceAdmin, backgroundLocation, batteryExempt, notificationPolicy, sms, phoneState, notifications,
+        ).count { it }
 
     val complete: Boolean
         get() = grantedCount == TOTAL
 
     companion object {
         /** Rows shown on the setup screen. Keep in step with the rows themselves. */
-        const val TOTAL = 6
+        const val TOTAL = 7
 
         fun read(context: Context) = PermissionSnapshot(
             deviceAdmin = isDeviceAdmin(context),
@@ -45,6 +47,7 @@ data class PermissionSnapshot(
                 ?.isNotificationPolicyAccessGranted == true,
             sms = hasSms(context),
             phoneState = hasPhoneState(context),
+            notifications = hasNotifications(context),
         )
     }
 }
@@ -81,6 +84,12 @@ fun hasSms(context: Context): Boolean =
         PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) ==
         PackageManager.PERMISSION_GRANTED
+
+fun hasNotifications(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+}
 
 fun hasPhoneState(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==

@@ -27,6 +27,13 @@ import com.deeper.vigil.security.AdminActions
  */
 class VigilService : Service() {
 
+    companion object {
+        @Volatile
+        private var alive = false
+
+        fun isRunning(): Boolean = alive
+    }
+
     private var bot: TelegramBot? = null
     private var simReceiver: BroadcastReceiver? = null
     private var systemReceiver: BroadcastReceiver? = null
@@ -36,6 +43,21 @@ class VigilService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        alive = true
+        VigilSettings(this).serviceStartedAt = System.currentTimeMillis()
+        if (!com.deeper.vigil.security.hasNotifications(this)) {
+            // Without this the foreground notification cannot post, Android kills the service and
+            // every remote command dies with it. Say so instead of pretending to run.
+            AlertDispatcher.dispatch(
+                this,
+                "الإشعارات مقفولة",
+                "من غير صلاحية الإشعارات الخدمة بتتقفل، والأوامر مش هتوصل. افتح إعدادات التطبيق واسمح بالإشعارات.",
+                "التليفون",
+            )
+            stopSelf()
+            return
+        }
+        com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
         createChannel()
         startForegroundSafely()
         startBotIfConfigured()
@@ -245,13 +267,18 @@ class VigilService : Service() {
 
     private fun createChannel() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
+        // When the owner asked for no permanent notification, the channel drops to the lowest
+        // importance: still a foreground notification, because Android requires one, but silent,
+        // badge-free and collapsed in the shade.
+        val hidden = VigilSettings(this).hideServiceNotification
         val channel = NotificationChannel(
             CHANNEL_ID,
             "حماية Vigil",
-            NotificationManager.IMPORTANCE_LOW,
+            if (hidden) NotificationManager.IMPORTANCE_MIN else NotificationManager.IMPORTANCE_LOW,
         ).apply {
             description = "بيشتغل في الخلفية عشان يحمي التليفون"
             setShowBadge(false)
+            if (hidden) setSound(null, null)
         }
         manager.createNotificationChannel(channel)
     }
@@ -278,7 +305,19 @@ class VigilService : Service() {
             .build()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Swiping the app away must not stop the protection.
+        val restart = Intent(applicationContext, VigilService::class.java)
+        runCatching {
+            startService(restart)
+        }.onFailure {
+            com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        alive = false
         bot?.stop()
         simReceiver?.let { runCatching { unregisterReceiver(it) } }
         systemReceiver?.let { runCatching { unregisterReceiver(it) } }

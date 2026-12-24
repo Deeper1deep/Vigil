@@ -185,6 +185,19 @@ fun OnboardingScreen(
                 }
                 Divider()
                 PermissionRow(
+                    title = "الإشعارات",
+                    subtitle = "من غيرها الخدمة بتتقفل والأوامر مش بتوصل",
+                    granted = snapshot.notifications,
+                    icon = Icons.Filled.Notifications,
+                ) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        smsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                    } else {
+                        context.startActivity(appDetailsIntent(context))
+                    }
+                }
+                Divider()
+                PermissionRow(
                     title = "الرسائل",
                     subtitle = if (smsRestricted) {
                         "أندرويد قافلها لتطبيق مش من المتجر. اضغط هنا واختار «السماح بالإعدادات المقيدة» من قائمة التطبيق، وبعدها ارجع فعّلها."
