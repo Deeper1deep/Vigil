@@ -80,9 +80,11 @@ fun ControlScreen() {
     var showAdd by remember { mutableStateOf(false) }
     var backup by remember { mutableStateOf(settings.backupTarget) }
     var botState by remember { mutableStateOf(BotStatus.state(context)) }
+    var botUsername by remember { mutableStateOf(settings.botUsername) }
     LaunchedEffect(Unit) {
         withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { BotStatus.check(context) } }
         botState = BotStatus.state(context)
+        botUsername = settings.botUsername
     }
 
     Column(
