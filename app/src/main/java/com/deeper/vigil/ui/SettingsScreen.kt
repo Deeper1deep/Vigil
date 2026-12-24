@@ -145,7 +145,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = ownerTelegramId,
-                    onValueChange = { ownerTelegramId = it.filter { ch -> ch.isDigit() }.take(24) },
+                    onValueChange = { ownerTelegramId = it.filter { ch -> ch in '0'..'9' }.take(24) },
                     label = { Text("Telegram ID الخاص بي (أرقام فقط)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
