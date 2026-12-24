@@ -8,12 +8,11 @@ enum class BackupTarget { OFF, TELEGRAM, DRIVE, BOTH }
 /**
  * How the protection stays alive.
  *
- * SILENT is what the owner asked for: an ordinary background service with no notification and no
- * entry in Samsung's background-activity panel, kept alive by a revive loop. It is the pattern
- * older anti-theft apps use and the platform is more likely to kill it, which is why every kill is
- * logged and counted. VISIBLE is the foreground service: dependable, but it shows a notification
- * and appears in that panel. SCHEDULED has no service at all: work happens on periodic wake-ups,
- * so commands can arrive up to fifteen minutes late.
+ * SILENT is an ordinary background service without a foreground notification. Modern Android
+ * and OEM battery policies may stop it and may also block a background restart; the heartbeat is
+ * best-effort, not a keep-alive guarantee. VISIBLE uses a foreground notification and is the
+ * more dependable continuous mode. SCHEDULED avoids a long-running service and relies on
+ * WorkManager/periodic wake-ups, so command and delivery latency is expected.
  */
 enum class ServiceMode { SILENT, VISIBLE, SCHEDULED }
 
