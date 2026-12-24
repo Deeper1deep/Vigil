@@ -9,8 +9,10 @@ import com.deeper.vigil.DeadModeActivity
 import android.content.IntentFilter
 import com.deeper.vigil.LockActivity
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.location.LiveLocation
 import com.deeper.vigil.location.LocationHelper
 import com.deeper.vigil.notify.AlertDispatcher
+import com.deeper.vigil.notify.NetworkPanel
 import com.deeper.vigil.security.SecretHash
 
 /** Runs one command and returns what to send back. Every command is logged with who sent it. */
@@ -61,6 +63,10 @@ object CommandHandler {
             }
 
             "loc" -> {
+                if (argument == "stop") {
+                    LiveLocation.stop(context)
+                    return "الموقع المباشر اتوقف."
+                }
                 val location = if (argument == "now") {
                     LocationHelper.fresh(context) ?: LocationHelper.lastKnown(context)
                 } else {
@@ -68,7 +74,9 @@ object CommandHandler {
                 }
                 val text = LocationHelper.describe(location)
                 log(context, "طلب موقع", text.replace("\n", " · "), actor)
-                text
+                LiveLocation.start(context)
+                "$text\n\nبدأت جلسة موقع مباشر: نقطة كل 30 ثانية لمدة 15 دقيقة.\nللإيقاف: /loc stop"
+            }
             }
 
             "dead" -> {
@@ -138,6 +146,13 @@ object CommandHandler {
                         if (started) "المسح بدأ." else "المسح مابدأش: مدير الجهاز مش مفعّل."
                     }
                 }
+            }
+
+            "net" -> {
+                NetworkPanel.post(context)
+                log(context, "طلب الشبكة", "من $actor", actor)
+                "وضع الطيران وبيانات الموبايل مش مسموح لتطبيق عادي يفتحهم أو يقفلهم - ديه حماية من أندرويد نفسه.\n" +
+                    "بعتلك إشعار فيه زرارين: وضع الطيران، وبيانات الموبايل. دوسة واحدة على كل واحد."
             }
 
             "diag" -> {
