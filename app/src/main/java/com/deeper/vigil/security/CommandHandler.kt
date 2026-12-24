@@ -77,7 +77,6 @@ object CommandHandler {
                 LiveLocation.start(context)
                 "$text\n\nبدأت جلسة موقع مباشر: نقطة كل 30 ثانية لمدة 15 دقيقة.\nللإيقاف: /loc stop"
             }
-            }
 
             "dead" -> {
                 settings.deadMode = true

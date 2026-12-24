@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.deeper.vigil.data.ServiceMode
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.Diagnostics
@@ -36,6 +37,13 @@ import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.security.requestDeviceAdminIntent
 import com.deeper.vigil.service.VigilService
 import com.deeper.vigil.ui.theme.VigilColors
+
+@Composable
+private fun modeLabel(mode: ServiceMode): String = when (mode) {
+    ServiceMode.SILENT -> "مخفي (زي CrookCatcher)"
+    ServiceMode.VISIBLE -> "ظاهر"
+    ServiceMode.SCHEDULED -> "كل ربع ساعة"
+}
 
 @Composable
 fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
@@ -59,7 +67,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var iconNote by remember { mutableStateOf("") }
     val smsReady = hasSms(context)
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
-    var hideNotification by remember { mutableStateOf(settings.hideServiceNotification) }
+    var mode by remember { mutableStateOf(settings.serviceMode) }
 
     Column(
         Modifier
@@ -186,26 +194,30 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     })
                 }
                 Spacer(Modifier.height(14.dp))
-                SectionTitle("إشعار التشغيل", if (hideNotification) "مخفي" else "ظاهر")
+                SectionTitle("طريقة الشغل", modeLabel(mode))
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (hideNotification) {
-                        "الإشعار مخفي على أقل درجة. أندرويد ممكن يقفل الخدمة، ونبضة كل ربع ساعة بترجّعها."
-                    } else {
-                        "الإشعار ظاهر وثابت في شريط الإشعارات، وأندرويد أقل عرضة إنه يقفل الخدمة."
+                    when (mode) {
+                        ServiceMode.SILENT ->
+                            "خدمة عادية في الخلفية من غير إشعار، ومش هتظهر في قائمة النشاط في الخلفية. أندرويد ممكن يقفلها، ونبضة كل ربع ساعة بترجّعها، وكل مرة بتتسجل."
+                        ServiceMode.VISIBLE ->
+                            "خدمة ظاهرة بإشعار ثابت. دي الأضمن إن الأوامر توصل على طول، بس هتظهر في شريط الإشعارات وفي قائمة النشاط في الخلفية."
+                        ServiceMode.SCHEDULED ->
+                            "من غير خدمة خالص. الشغل بيحصل كل ربع ساعة، فالأوامر ممكن تتأخر لحد 15 دقيقة. الرسائل والرسائل النصية والوضع الميت شغالين على طول."
                     },
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(8.dp))
-                PrimaryButton(
-                    text = if (hideNotification) "خلي الإشعار ظاهر" else "خلي الإشعار مخفي",
-                    onClick = {
-                        hideNotification = !hideNotification
-                        settings.hideServiceNotification = hideNotification
-                        VigilService.start(context)
-                    },
-                )
+                PrimaryButton(text = "غيّر الطريقة", onClick = {
+                    mode = when (mode) {
+                        ServiceMode.SILENT -> ServiceMode.VISIBLE
+                        ServiceMode.VISIBLE -> ServiceMode.SCHEDULED
+                        ServiceMode.SCHEDULED -> ServiceMode.SILENT
+                    }
+                    settings.serviceMode = mode
+                    VigilService.start(context)
+                })
                 Spacer(Modifier.height(14.dp))
                 SectionTitle("أيقونة التطبيق", if (hidden) "مخفية" else "ظاهرة")
                 Spacer(Modifier.height(6.dp))

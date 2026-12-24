@@ -27,25 +27,29 @@ import com.deeper.vigil.security.AdminActions
  */
 class VigilService : Service() {
 
-    companion object {
-        @Volatile
-        private var alive = false
-
-        fun isRunning(): Boolean = alive
-    }
-
     private var bot: TelegramBot? = null
     private var simReceiver: BroadcastReceiver? = null
     private var systemReceiver: BroadcastReceiver? = null
     private var ticker: Thread? = null
 
+    private var silentMode = false
+
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onCreate() {
         super.onCreate()
         alive = true
         VigilSettings(this).serviceStartedAt = System.currentTimeMillis()
-        if (!com.deeper.vigil.security.hasNotifications(this)) {
+        val mode = VigilSettings(this).serviceMode
+        if (mode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
+            // Nothing long-running in this mode: the heartbeat does the polling instead.
+            com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
+            stopSelf()
+            return
+        }
+        if (mode == com.deeper.vigil.data.ServiceMode.VISIBLE && !com.deeper.vigil.security.hasNotifications(this)) {
             // Without this the foreground notification cannot post, Android kills the service and
             // every remote command dies with it. Say so instead of pretending to run.
             AlertDispatcher.dispatch(
@@ -58,8 +62,15 @@ class VigilService : Service() {
             return
         }
         com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
-        createChannel()
-        startForegroundSafely()
+        if (mode == com.deeper.vigil.data.ServiceMode.VISIBLE) {
+            createChannel()
+            startForegroundSafely()
+        } else {
+            // Silent mode: an ordinary background service, no notification, no entry in the
+            // phone's background-activity panel. Android may kill it; the heartbeat revives it and
+            // every kill is counted so the diagnostics screen tells the truth.
+            silentMode = true
+        }
         startBotIfConfigured()
         watchSim()
         watchSystem()
@@ -325,6 +336,11 @@ class VigilService : Service() {
     }
 
     companion object {
+        @Volatile
+        private var alive = false
+
+        fun isRunning(): Boolean = alive
+
         private const val CHANNEL_ID = "vigil_service"
         private const val NOTIFICATION_ID = 101
         private const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
@@ -332,8 +348,11 @@ class VigilService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, VigilService::class.java)
+            val visible = VigilSettings(context).serviceMode == com.deeper.vigil.data.ServiceMode.VISIBLE
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                // Only the visible mode promises a foreground notification. Starting a foreground
+                // service and then not calling startForeground crashes the app on Android 8+.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && visible) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)

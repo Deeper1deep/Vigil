@@ -69,7 +69,11 @@ object Diagnostics {
             appendLine("الموقع مفتوح: ${mark(locationOn)}")
             appendLine("صلاحية الموقع: ${mark(hasBackgroundLocation(context))}")
             appendLine("الخدمة شغالة: ${mark(serviceRunning)}")
-            appendLine("إشعار التشغيل: " + if (settings.hideServiceNotification) "مخفي" else "ظاهر")
+            appendLine("طريقة الشغل: " + when (settings.serviceMode) {
+                com.deeper.vigil.data.ServiceMode.SILENT -> "مخفي"
+                com.deeper.vigil.data.ServiceMode.VISIBLE -> "ظاهر"
+                com.deeper.vigil.data.ServiceMode.SCHEDULED -> "كل ربع ساعة"
+            })
             appendLine("مرات إعادة التشغيل: ${settings.serviceRestarts}")
             appendLine("آخر تشغيل للخدمة: " + if (settings.serviceStartedAt == 0L) "لسه ماشتغلتش" else format(settings.serviceStartedAt))
             appendLine("كود القفل: ${mark(settings.hasLockCode)}")

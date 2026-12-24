@@ -22,6 +22,15 @@ class HeartbeatReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val settings = VigilSettings(context)
         if (!settings.hasLockCode) return
+        if (settings.serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
+            // No service in this mode: take one pass at Telegram here, so commands arrive within
+            // the heartbeat interval instead of never.
+            val token = settings.telegramBotToken
+            if (token.isNotEmpty()) {
+                runCatching { com.deeper.vigil.net.TelegramBot(context, token).pollOnce() }
+            }
+            return
+        }
         if (VigilService.isRunning()) return
         settings.serviceRestarts = settings.serviceRestarts + 1
         EventLog(context).add(

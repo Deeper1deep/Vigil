@@ -50,6 +50,29 @@ class TelegramBot(private val context: Context, private val token: String) {
                 Thread.sleep(5_000)
                 continue
             }
+            process(updates, settings, contacts, log)
+            offset = settings.telegramOffset
+            if (updates.isEmpty()) Thread.sleep(2_000)
+        }
+    }
+
+    /** One pass, used when the protection runs on periodic wake-ups instead of a live service. */
+    fun pollOnce() {
+        val settings = VigilSettings(context)
+        val contacts = TrustedContacts(context)
+        val log = EventLog(context)
+        val updates = runCatching { getUpdates(settings.telegramOffset) }.getOrDefault(emptyList())
+        process(updates, settings, contacts, log)
+    }
+
+    private fun process(
+        updates: List<Update>,
+        settings: VigilSettings,
+        contacts: TrustedContacts,
+        log: EventLog,
+    ) {
+        var offset = settings.telegramOffset
+        run {
             for (update in updates) {
                 offset = maxOf(offset, update.updateId + 1)
                 // Persist the offset first: a restart must not replay /lock, /dead or /wipe.
@@ -96,7 +119,6 @@ class TelegramBot(private val context: Context, private val token: String) {
                     log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", text, update.chatId))
                 }
             }
-            if (updates.isEmpty()) Thread.sleep(2_000)
         }
     }
 

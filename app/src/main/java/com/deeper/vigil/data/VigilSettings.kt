@@ -5,6 +5,18 @@ import android.content.Context
 enum class BackupTarget { OFF, TELEGRAM, DRIVE, BOTH }
 
 /**
+ * How the protection stays alive.
+ *
+ * SILENT is what the owner asked for: an ordinary background service with no notification and no
+ * entry in Samsung's background-activity panel, kept alive by a revive loop. It is the pattern
+ * older anti-theft apps use and the platform is more likely to kill it, which is why every kill is
+ * logged and counted. VISIBLE is the foreground service: dependable, but it shows a notification
+ * and appears in that panel. SCHEDULED has no service at all: work happens on periodic wake-ups,
+ * so commands can arrive up to fifteen minutes late.
+ */
+enum class ServiceMode { SILENT, VISIBLE, SCHEDULED }
+
+/**
  * Settings store.
  *
  * The lock code is kept only as a salted PBKDF2 hash, and the bot token and alert email live in
@@ -97,6 +109,12 @@ class VigilSettings(context: Context) {
     var hideServiceNotification: Boolean
         get() = prefs.getBoolean(KEY_HIDE_NOTIFICATION, true)
         set(value) = prefs.edit().putBoolean(KEY_HIDE_NOTIFICATION, value).apply()
+
+    var serviceMode: ServiceMode
+        get() = runCatching {
+            ServiceMode.valueOf(prefs.getString(KEY_SERVICE_MODE, ServiceMode.SILENT.name).orEmpty())
+        }.getOrDefault(ServiceMode.SILENT)
+        set(value) = prefs.edit().putString(KEY_SERVICE_MODE, value.name).apply()
 
     var serviceStartedAt: Long
         get() = prefs.getLong(KEY_SERVICE_STARTED, 0L)
@@ -199,6 +217,7 @@ class VigilSettings(context: Context) {
         const val KEY_BOT_USERNAME = "bot_username"
         const val KEY_SMS_RESTRICTED = "sms_restricted"
         const val KEY_PHONE_RESTRICTED = "phone_state_restricted"
+        const val KEY_SERVICE_MODE = "service_mode"
         const val KEY_HIDE_NOTIFICATION = "hide_service_notification"
         const val KEY_SERVICE_STARTED = "service_started_at"
         const val KEY_SERVICE_RESTARTS = "service_restarts"
