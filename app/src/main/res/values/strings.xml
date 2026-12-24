@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vigil</string>
+    <string name="admin_label">Vigil — حماية التليفون</string>
+    <string name="admin_description">بيمنع إلغاء تثبيت Vigil ويقفل التليفون لو حد حاول يلغي الحماية.</string>
+</resources>

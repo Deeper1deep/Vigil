@@ -1,0 +1,82 @@
+package com.deeper.vigil.security
+
+import android.Manifest
+import android.app.NotificationManager
+import android.app.admin.DevicePolicyManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+
+/**
+ * What the app needs before it can protect the phone, and whether each one is in place.
+ * Every row here maps to something the protection actually uses, nothing more.
+ */
+data class PermissionSnapshot(
+    val deviceAdmin: Boolean = false,
+    val backgroundLocation: Boolean = false,
+    val overlay: Boolean = false,
+    val batteryExempt: Boolean = false,
+    val notificationPolicy: Boolean = false,
+) {
+    val grantedCount: Int
+        get() = listOf(deviceAdmin, backgroundLocation, overlay, batteryExempt, notificationPolicy).count { it }
+
+    val complete: Boolean
+        get() = grantedCount == 5
+
+    companion object {
+        fun read(context: Context) = PermissionSnapshot(
+            deviceAdmin = isDeviceAdmin(context),
+            backgroundLocation = hasBackgroundLocation(context),
+            overlay = Settings.canDrawOverlays(context),
+            batteryExempt = context.getSystemService(PowerManager::class.java)
+                ?.isIgnoringBatteryOptimizations(context.packageName) == true,
+            notificationPolicy = context.getSystemService(NotificationManager::class.java)
+                ?.isNotificationPolicyAccessGranted == true,
+        )
+    }
+}
+
+fun adminComponent(context: Context) = ComponentName(context, VigilAdmin::class.java)
+
+fun isDeviceAdmin(context: Context): Boolean =
+    context.getSystemService(DevicePolicyManager::class.java)?.isAdminActive(adminComponent(context)) == true
+
+fun hasFineLocation(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+
+fun hasBackgroundLocation(context: Context): Boolean {
+    if (!hasFineLocation(context)) return false
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+    } else {
+        true
+    }
+}
+
+fun requestDeviceAdminIntent(context: Context): Intent =
+    Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN)
+        .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent(context))
+        .putExtra(
+            DevicePolicyManager.EXTRA_ADD_EXPLANATION,
+            "Vigil بيستخدم مدير الجهاز عشان يمنع إلغاء التثبيت ويقفل التليفون عن بعد.",
+        )
+
+fun overlaySettingsIntent(context: Context): Intent =
+    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+
+fun batterySettingsIntent(context: Context): Intent =
+    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+
+fun notificationPolicyIntent(): Intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+
+fun appDetailsIntent(context: Context): Intent =
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))

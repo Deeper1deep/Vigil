@@ -1,0 +1,163 @@
+package com.deeper.vigil.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.deeper.vigil.ui.theme.VigilColors
+
+val CardShape = RoundedCornerShape(22.dp)
+val TileShape = RoundedCornerShape(14.dp)
+val ChipShape = RoundedCornerShape(10.dp)
+
+/** The one card style every screen uses. */
+@Composable
+fun VigilCard(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier
+            .clip(CardShape)
+            .background(Brush.verticalGradient(listOf(VigilColors.Surface1, Color(0xFF111925))))
+            .border(1.dp, VigilColors.Line, CardShape)
+            .padding(16.dp)
+    ) { content() }
+}
+
+@Composable
+fun IconTile(
+    icon: ImageVector,
+    tint: Color,
+    background: Color,
+    size: Int = 44,
+) {
+    Box(
+        Modifier
+            .size(size.dp)
+            .clip(TileShape)
+            .background(background)
+            .border(1.dp, tint.copy(alpha = 0.22f), TileShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size((size * 0.48f).dp))
+    }
+}
+
+@Composable
+fun StatusChip(text: String, tone: Color, filled: Boolean = true) {
+    Box(
+        Modifier
+            .clip(ChipShape)
+            .background(if (filled) tone.copy(alpha = 0.12f) else VigilColors.Surface2)
+            .border(1.dp, if (filled) tone.copy(alpha = 0.30f) else VigilColors.Line, ChipShape)
+            .padding(horizontal = 11.dp, vertical = 6.dp)
+    ) {
+        Text(text, color = if (filled) tone else VigilColors.TextSecondary, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+fun SectionTitle(text: String, trailing: String? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text,
+            color = VigilColors.Text,
+            style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+        if (trailing != null) {
+            Text(trailing, color = VigilColors.TextTertiary, style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+@Composable
+fun PrimaryButton(text: String, onClick: () -> Unit, enabled: Boolean = true) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(
+                if (enabled) Brush.horizontalGradient(listOf(VigilColors.Primary, Color(0xFF3B7BEA)))
+                else Brush.horizontalGradient(listOf(VigilColors.Surface3, VigilColors.Surface3))
+            )
+            .clickableNoRipple(onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = if (enabled) Color.White else VigilColors.TextTertiary, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+fun GhostButton(text: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .clip(RoundedCornerShape(15.dp))
+            .background(VigilColors.Surface2)
+            .border(1.dp, VigilColors.Line, RoundedCornerShape(15.dp))
+            .clickableNoRipple(onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, color = VigilColors.Text, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+    }
+}
+
+@Composable
+fun RowSpacer(height: Int) = Box(Modifier.height(height.dp))
+
+@Composable
+fun Divider() = Box(
+    Modifier
+        .fillMaxWidth()
+        .height(1.dp)
+        .background(VigilColors.Line)
+)
+
+@Composable
+fun StatRow(items: List<Pair<String, String>>) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEach { (label, value) ->
+            Row(
+                Modifier
+                    .clip(ChipShape)
+                    .background(VigilColors.Surface2)
+                    .border(1.dp, VigilColors.Line, ChipShape)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, color = VigilColors.TextTertiary, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+                Text("  $value", color = VigilColors.TextSecondary, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
+            }
+        }
+    }
+}
+
+/** A click target with no ripple, so cards and tiles stay flat like the design. */
+@Composable
+fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier {
+    val source = remember { MutableInteractionSource() }
+    return this.clickable(interactionSource = source, indication = null, onClick = onClick)
+}
