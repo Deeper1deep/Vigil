@@ -101,13 +101,6 @@ class TelegramBot(private val context: Context, private val token: String) {
                     log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", text, update.senderId))
                     continue
                 }
-                if (update.senderId == contacts.ownerTelegramId) settings.ownerChatId = update.chatId
-                else if (contacts.ownerTelegramId.isEmpty() && update.isPrivateChat) {
-                    // The first private message to the bot from the owner becomes the alert target.
-                    contacts.ownerTelegramId = update.senderId
-                    settings.ownerChatId = update.chatId
-                }
-
                 val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
                     .getOrElse { "حصل خطأ: ${it.message}" }
                 val delivered = runCatching { sendMessage(update.chatId, reply) }.getOrDefault(false)
