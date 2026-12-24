@@ -30,6 +30,8 @@ class VigilService : Service() {
     private var bot: TelegramBot? = null
     private var simReceiver: BroadcastReceiver? = null
     private var systemReceiver: BroadcastReceiver? = null
+    @Volatile
+    private var tickerRunning = false
     private var ticker: Thread? = null
 
     private var silentMode = false
@@ -179,14 +181,22 @@ class VigilService : Service() {
 
     /** Retries anything queued while the phone had no connection. */
     private fun startTicker() {
-        if (ticker != null) return
+        if (ticker?.isAlive == true) return
+        tickerRunning = true
         ticker = Thread({
-            while (true) {
-                runCatching { AlertDispatcher.flushQueue(this) }
+            while (tickerRunning && !Thread.currentThread().isInterrupted) {
+                runCatching { AlertDispatcher.flushQueue(applicationContext) }
                 // Evidence selected by the owner stays private and queued until Telegram is
                 // reachable; retry it alongside ordinary alerts after connectivity returns.
-                runCatching { com.deeper.vigil.evidence.EvidenceDelivery.deliverPending(this) }
-                runCatching { Thread.sleep(120_000) }
+                runCatching {
+                    com.deeper.vigil.evidence.EvidenceDelivery.deliverPending(applicationContext)
+                }
+                try {
+                    Thread.sleep(120_000)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
             }
         }, "vigil-flush").apply {
             isDaemon = true
@@ -330,6 +340,9 @@ class VigilService : Service() {
 
     override fun onDestroy() {
         alive = false
+        tickerRunning = false
+        ticker?.interrupt()
+        ticker = null
         bot?.stop()
         simReceiver?.let { runCatching { unregisterReceiver(it) } }
         systemReceiver?.let { runCatching { unregisterReceiver(it) } }
