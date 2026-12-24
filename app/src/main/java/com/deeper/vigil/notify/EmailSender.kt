@@ -179,7 +179,7 @@ object EmailSender {
         value.replace("\r", " ").replace("\n", " ").trim()
 
     private fun safeFileName(value: String): String =
-        File(value).name.replace("\"", "_").replace("\r", "_").replace("\n", "_")
+        File(value).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     private fun encodeSubject(subject: String): String {
         if (subject.all { it.code < 128 }) return subject
