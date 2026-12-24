@@ -23,8 +23,7 @@ class IntruderAttemptTracker(
         require(windowMs > 0) { "windowMs must be positive" }
     }
 
-    @Synchronized
-    fun recordFailure(): Int {
+    fun recordFailure(): Int = synchronized(LOCK) {
         val now = clock()
         val previous = loadState()
         val isExpired = previous.failedAttempts == 0 ||
@@ -38,15 +37,14 @@ class IntruderAttemptTracker(
             previous.copy(failedAttempts = previous.failedAttempts + 1)
         }
         saveState(next)
-        return next.failedAttempts
+        next.failedAttempts
     }
 
     /**
      * Returns an event only when the owner successfully unlocks after reaching the threshold
      * inside the configured window. State is always reset after a successful unlock.
      */
-    @Synchronized
-    fun recordSuccessfulUnlock(): BreakInEvent? {
+    fun recordSuccessfulUnlock(): BreakInEvent? = synchronized(LOCK) {
         val now = clock()
         val previous = loadState()
         val validWindow = previous.firstFailureAt > 0L &&
@@ -62,10 +60,11 @@ class IntruderAttemptTracker(
             null
         }
         saveState(IntruderAttemptState())
-        return event
+        event
     }
 
     companion object {
+        private val LOCK = Any()
         const val DEFAULT_THRESHOLD = 2
         const val DEFAULT_WINDOW_MS = 10 * 60 * 1000L
     }
