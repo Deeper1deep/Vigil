@@ -88,9 +88,10 @@ class TelegramBot(private val context: Context, private val token: String) {
 
                 val text = update.text
                 if (text.isNullOrBlank() || !text.startsWith("/")) continue
+                val commandName = text.trim().substringBefore(" ").take(32)
 
                 if (!update.isPrivateChat) {
-                    log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", text, update.chatId))
+                    log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", "تم رفض الأمر /$commandName من شات غير خاص.", update.chatId))
                     continue
                 }
                 if (contacts.ownerTelegramId.isBlank()) {
@@ -98,14 +99,14 @@ class TelegramBot(private val context: Context, private val token: String) {
                     continue
                 }
                 if (!contacts.canCommand(update.senderId)) {
-                    log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", text, update.senderId))
+                    log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", "تم رفض الأمر /$commandName من حساب غير موثوق.", update.senderId))
                     continue
                 }
                 val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
                     .getOrElse { "حصل خطأ: ${it.message}" }
                 val delivered = runCatching { sendMessage(update.chatId, reply) }.getOrDefault(false)
                 if (!delivered) {
-                    log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", text, update.chatId))
+                    log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", "فشل إرسال رد الأمر /$commandName؛ تم حذف الوسائط السرية من السجل.", update.chatId))
                 }
             }
         }
