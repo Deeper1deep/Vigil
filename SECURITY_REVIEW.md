@@ -11,6 +11,9 @@ This document records verified code changes and remaining work. It is not a clai
 - Telegram alert delivery now checks both HTTP status and the Bot API `ok` field rather than treating every HTTP 200 as success. Scheduled polling no longer performs a 25-second long poll on the broadcast receiver thread.
 - SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted, TLS hostname verification is explicitly enabled, and attachment filenames are restricted to safe characters.
 - Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
+- The internal dead-mode close broadcast is protected by a signature-level app permission and registered with AndroidX receiver flags; the protected system `ACTION_CLOSE_SYSTEM_DIALOGS` broadcast is not sent.
+- Remote ringing can be stopped with `/ring stop` or the lock-screen notification action; the same stop path restores the previous alarm volume and interruption filter.
+- Battery optimization setup opens Android's general battery-optimization settings instead of requesting the restricted per-app exemption permission directly.
 - Release APKs are never signed with the debug key. If release signing secrets are absent, the release artifact is unsigned and CI labels it accordingly; partial signing configuration fails the build.
 - The evidence retry thread is stopped when its service is destroyed; Telegram polling workers are interruptible and process errors without logging command arguments. WorkManager now provides a persisted network-constrained retry path across process death/reboot, with serialized evidence delivery to avoid competing service/worker uploads.
 - Failed/invalid SMS and Telegram command contents are redacted from security logs; the custom lock screen no longer claims that five failed attempts lock the Android device itself.
@@ -40,9 +43,8 @@ This document records verified code changes and remaining work. It is not a clai
 
 ## CI status snapshot
 
-- [Build #156](https://github.com/Deeper1deep/Vigil/actions/runs/51689061436), on commit `b55bd2ffca8090541390fa874a7b1c82c0ac91a2`, completed unit tests successfully.
-- Android lint failed on that run with 5 errors and 32 warnings. The first reported error was the app's attempt to broadcast the protected `ACTION_CLOSE_SYSTEM_DIALOGS` action from `CommandHandler.kt`; that broadcast has since been removed while retaining the app-scoped dead-mode close broadcast.
-- Debug and release APK build steps were skipped because the workflow stopped after lint failed. No APK from Build #156 is validated.
-- The lint report is now configured to upload even when lint fails, so the remaining findings can be reviewed from the next workflow run.
-- Commits after Build #156 have not yet been CI-validated. Run the `Build` workflow manually on `feature/intruder-detection-engine` before considering the branch ready.
-- Release signing remains fail-closed: without release signing secrets, the release APK is intentionally unsigned.
+- [Build #163](https://github.com/Deeper1deep/Vigil/actions/runs/51699922460), on commit `9ffd01ababe7f3ace3b5261b63fa839df87175f7`, completed successfully: unit tests, Android lint, debug APK, release APK, and artifact uploads all passed. The release artifact was labeled `vigil-release-signed`, confirming CI had usable release-signing secrets for that run.
+- Build #163 predates the later remote-ring integration, version alignment, battery-settings policy change, and final warning cleanup. Its lint report had 0 errors and 28 warnings; several obsolete API guards and the restricted battery exemption request have since been addressed.
+- Builds #164 and #165 were running on intermediate commits. Their results do not validate the current branch head.
+- The latest changes still require a complete CI run (unit tests, lint, debug/release builds) before the branch can be considered validated.
+- The pull request remains open and draft. The branch is not merged into `main`; do not merge or publish without explicit owner approval.
