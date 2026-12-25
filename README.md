@@ -7,7 +7,7 @@ so plainly where Android does not allow something.
 
 ## What it does
 
-- Remote lock, ring, locate and wipe from Telegram, with SMS as the fallback when there is no data.
+- Remote lock, ring and locate through Telegram, with SMS commands as a fallback for supported actions when there is no data. Remote wipe is Telegram-only and requires its separate wipe code.
 - A lock screen of its own with the owner's number and a reward line, shown before anything else.
 - Dead mode: a black screen that closes itself the moment the owner sends `/normal`, or when the
   owner's code is entered after five taps in the corner.
@@ -42,9 +42,9 @@ yet.
 
 The launcher mark and the in-app mark are the owner's own artwork.
 
-SMS commands need the phone secret; remote wipe is Telegram only.
+SMS commands need the phone secret; remote wipe is Telegram-only and requires its separate wipe code.
 
-The launcher icon is on after install; hiding it is a choice in Settings.
+The launcher icon is on after install; hiding it is a choice in Settings after a lock code is set.
 
 Android 13+ blocks SMS for sideloaded apps until restricted settings are allowed; the app says so and links to its own page.
 
