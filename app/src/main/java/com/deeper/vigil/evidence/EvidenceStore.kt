@@ -232,7 +232,6 @@ class EvidenceStore(context: Context) {
     fun delete(id: String): Boolean {
         val records = readRecords()
         val record = records.firstOrNull { it.id == id } ?: return false
-        File(directory, record.fileName).delete()
         val storedName = File(record.fileName).name
         if (storedName == record.fileName) {
             File(directory, storedName).delete()
@@ -264,11 +263,14 @@ class EvidenceStore(context: Context) {
                     val item = array.getJSONObject(index)
                     val mediaType = EvidenceMediaType.valueOf(item.getString("mediaType"))
                     val state = EvidenceDeliveryState.valueOf(item.getString("state"))
+                    val id = item.getString("id")
+                    if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false).not()) continue
                     val fileName = item.getString("fileName")
-                    if (File(fileName).name != fileName) continue
+                    val legacyName = "$id.${mediaType.extension}"
+                    if (fileName != legacyName && fileName != "$legacyName.enc") continue
                     add(
                         EvidenceRecord(
-                            id = item.getString("id"),
+                            id = id,
                             eventId = item.getString("eventId"),
                             createdAt = item.getLong("createdAt"),
                             mediaType = mediaType,
