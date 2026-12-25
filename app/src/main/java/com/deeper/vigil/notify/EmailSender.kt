@@ -23,6 +23,9 @@ data class EmailAttachment(
  * Minimal SMTP over TLS for Gmail app passwords.
  * Attachments are streamed in small Base64 chunks so large evidence files are not loaded in RAM.
  */
+internal fun isPermanentSmtpResponse(reply: String): Boolean =
+    reply.take(3).toIntOrNull()?.let { it in 500..599 } ?: false
+
 object EmailSender {
 
     private const val HOST = "smtp.gmail.com"
@@ -178,8 +181,8 @@ object EmailSender {
 
     private fun smtpFailure(reply: String, expected: String): IOException {
         val responseCode = reply.take(3).toIntOrNull()
-        return if (responseCode != null && responseCode in 500..599) {
-            EmailPermanentFailureException("SMTP permanently rejected the request (code $responseCode)")
+        return if (isPermanentSmtpResponse(reply)) {
+            EmailPermanentFailureException("SMTP permanently rejected the request (code ${responseCode ?: "unknown"})")
         } else {
             IOException("SMTP expected $expected but received a temporary or invalid response")
         }
