@@ -7,7 +7,7 @@ import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.notify.EmailAttachment
 import com.deeper.vigil.notify.EmailSender
-import com.deeper.vigil.notify.EmailAttachmentTooLargeException
+import com.deeper.vigil.notify.EmailPermanentFailureException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -101,8 +101,11 @@ object EvidenceDelivery {
                             ),
                         )
                         store.markTargetDelivered(record.id, emailTarget)
-                    } catch (error: EmailAttachmentTooLargeException) {
-                        lastError = error.message ?: "Email attachment exceeds the supported size"
+                    } catch (error: EmailPermanentFailureException) {
+                        lastError = error.message ?: "Email destination permanently rejected this evidence"
+                        store.markTargetPermanentlyFailed(record.id, emailTarget, lastError)
+                    } catch (error: IllegalArgumentException) {
+                        lastError = error.message ?: "Email configuration is invalid"
                         store.markTargetPermanentlyFailed(record.id, emailTarget, lastError)
                     } catch (error: Exception) {
                         lastError = error.message ?: "Email upload failed"
