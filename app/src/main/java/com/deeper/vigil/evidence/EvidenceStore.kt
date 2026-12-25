@@ -145,8 +145,12 @@ class EvidenceStore(context: Context) {
     fun list(): List<EvidenceRecord> = readRecords().sortedByDescending { it.createdAt }
 
     @Synchronized
-    fun pending(): List<EvidenceRecord> = readRecords()
-        .filter { it.state != EvidenceDeliveryState.DELIVERED && it.state != EvidenceDeliveryState.FAILED_PERMANENT }
+    fun pending(targets: Set<String>): List<EvidenceRecord> = readRecords()
+        .filter { record ->
+            record.state != EvidenceDeliveryState.DELIVERED && targets.any { target ->
+                target !in record.deliveredTargets && target !in record.permanentlyFailedTargets
+            }
+        }
         .sortedBy { it.createdAt }
 
     /**
