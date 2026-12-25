@@ -2,11 +2,14 @@ package com.deeper.vigil.notify
 
 import android.util.Base64
 import java.io.File
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.UUID
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+
+class EmailAttachmentTooLargeException(message: String) : IOException(message)
 
 data class EmailAttachment(
     val file: File,
@@ -39,9 +42,12 @@ object EmailSender {
         attachment: EmailAttachment,
     ) {
         require(attachment.file.isFile) { "Attachment file does not exist" }
-        require(attachment.file.length() in 1..MAX_ATTACHMENT_BYTES) {
-            "Email attachments must be between 1 byte and 17 MB; use Telegram for larger evidence files"
+        if (attachment.file.length() > MAX_ATTACHMENT_BYTES) {
+            throw EmailAttachmentTooLargeException(
+                "Email attachments must be 17 MiB or smaller; use Telegram for larger evidence files"
+            )
         }
+        require(attachment.file.length() > 0L) { "Attachment file is empty" }
         require(attachment.mimeType.matches(MIME_TYPE_PATTERN)) { "Attachment MIME type is invalid" }
         sendInternal(from, appPassword, recipients, subject, body, attachment)
     }
