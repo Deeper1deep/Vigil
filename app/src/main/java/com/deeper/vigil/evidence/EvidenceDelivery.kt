@@ -69,48 +69,52 @@ object EvidenceDelivery {
                 return@forEach
             }
 
-            if (telegramTarget != null && telegramTarget !in record.deliveredTargets) {
-                try {
-                    sendDocument(token, chatId, file, record)
-                    store.markTargetDelivered(record.id, telegramTarget)
-                } catch (error: Exception) {
-                    lastError = error.message ?: "Telegram upload failed"
-                    hadFailure = true
+            try {
+                if (telegramTarget != null && telegramTarget !in record.deliveredTargets) {
+                    try {
+                        sendDocument(token, chatId, file, record)
+                        store.markTargetDelivered(record.id, telegramTarget)
+                    } catch (error: Exception) {
+                        lastError = error.message ?: "Telegram upload failed"
+                        hadFailure = true
+                    }
                 }
-            }
 
-            if (emailTarget != null && emailTarget !in record.deliveredTargets) {
-                try {
-                    EmailSender.sendWithAttachment(
-                        from = settings.smtpUser,
-                        appPassword = settings.smtpPassword,
-                        recipients = emailRecipients,
-                        subject = "Vigil evidence — ${record.eventId}",
-                        body = "Vigil evidence file\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}",
-                        attachment = EmailAttachment(
-                            file = file,
-                            mimeType = record.mediaType.mimeType,
-                            fileName = record.fileName,
-                        ),
-                    )
-                    store.markTargetDelivered(record.id, emailTarget)
-                } catch (error: Exception) {
-                    lastError = error.message ?: "Email upload failed"
-                    hadFailure = true
+                if (emailTarget != null && emailTarget !in record.deliveredTargets) {
+                    try {
+                        EmailSender.sendWithAttachment(
+                            from = settings.smtpUser,
+                            appPassword = settings.smtpPassword,
+                            recipients = emailRecipients,
+                            subject = "Vigil evidence — ${record.eventId}",
+                            body = "Vigil evidence file\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}",
+                            attachment = EmailAttachment(
+                                file = file,
+                                mimeType = record.mediaType.mimeType,
+                                fileName = "${record.id}.${record.mediaType.extension}",
+                            ),
+                        )
+                        store.markTargetDelivered(record.id, emailTarget)
+                    } catch (error: Exception) {
+                        lastError = error.message ?: "Email upload failed"
+                        hadFailure = true
+                    }
                 }
-            }
 
-            val updated = store.list().firstOrNull { it.id == record.id }
-            val allTargetsDelivered = updated != null && targets.all { it in updated.deliveredTargets }
-            if (allTargetsDelivered) {
-                store.markDelivered(record.id)
-                delivered++
-            } else if (hadFailure) {
-                store.markFailed(record.id, lastError)
-                failed++
-            } else {
-                store.markFailed(record.id, "One or more destinations are not configured")
-                failed++
+                val updated = store.list().firstOrNull { it.id == record.id }
+                val allTargetsDelivered = updated != null && targets.all { it in updated.deliveredTargets }
+                if (allTargetsDelivered) {
+                    store.markDelivered(record.id)
+                    delivered++
+                } else if (hadFailure) {
+                    store.markFailed(record.id, lastError)
+                    failed++
+                } else {
+                    store.markFailed(record.id, "One or more destinations are not configured")
+                    failed++
+                }
+            } finally {
+                store.deleteDeliveryFile(file)
             }
         }
         return EvidenceDeliverySummary(delivered, failed, null)
@@ -142,7 +146,7 @@ object EvidenceDelivery {
                     "Vigil evidence\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}",
                 )
                 output.write("--$boundary\r\n".toByteArray())
-                val uploadFileName = file.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val uploadFileName = "${record.id}.${record.mediaType.extension}"
                 output.write(
                     "Content-Disposition: form-data; name=\"document\"; filename=\"$uploadFileName\"\r\n".toByteArray()
                 )
