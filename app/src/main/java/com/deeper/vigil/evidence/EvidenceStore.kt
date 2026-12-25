@@ -318,7 +318,7 @@ class EvidenceStore(context: Context) {
 
     private fun readRecords(): List<EvidenceRecord> {
         val raw = prefs.getString(KEY_RECORDS, "[]").orEmpty()
-        return runCatching {
+        return try {
             val array = JSONArray(raw)
             buildList {
                 for (index in 0 until array.length()) {
@@ -326,18 +326,28 @@ class EvidenceStore(context: Context) {
                     val mediaType = EvidenceMediaType.valueOf(item.getString("mediaType"))
                     val state = EvidenceDeliveryState.valueOf(item.getString("state"))
                     val id = item.getString("id")
-                    if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false).not()) continue
+                    if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false).not()) {
+                        throw IOException("Evidence index contains an invalid record ID")
+                    }
                     val fileName = item.getString("fileName")
                     val legacyName = "$id.${mediaType.extension}"
-                    if (fileName != legacyName && fileName != "$legacyName.enc") continue
+                    if (fileName != legacyName && fileName != "$legacyName.enc") {
+                        throw IOException("Evidence index contains an unsafe file name")
+                    }
+                    val sizeBytes = item.getLong("sizeBytes")
+                    if (sizeBytes !in 1..MAX_FILE_BYTES) {
+                        throw IOException("Evidence index contains an invalid evidence size")
+                    }
                     add(
                         EvidenceRecord(
                             id = id,
-                            eventId = item.getString("eventId"),
+                            eventId = item.getString("eventId").also {
+                                if (it.isBlank()) throw IOException("Evidence index contains a blank event ID")
+                            },
                             createdAt = item.getLong("createdAt"),
                             mediaType = mediaType,
                             fileName = fileName,
-                            sizeBytes = item.getLong("sizeBytes"),
+                            sizeBytes = sizeBytes,
                             source = item.optString("source"),
                             state = state,
                             attempts = item.optInt("attempts"),
@@ -345,14 +355,18 @@ class EvidenceStore(context: Context) {
                             deliveredTargets = item.optJSONArray("deliveredTargets")?.let { targets ->
                                 buildSet {
                                     for (targetIndex in 0 until targets.length()) {
-                                        add(targets.optString(targetIndex))
+                                        val target = targets.optString(targetIndex)
+                                        if (target.isBlank()) throw IOException("Evidence index contains an invalid delivery target")
+                                        add(target)
                                     }
                                 }
                             } ?: emptySet(),
                             permanentlyFailedTargets = item.optJSONArray("permanentlyFailedTargets")?.let { targets ->
                                 buildSet {
                                     for (targetIndex in 0 until targets.length()) {
-                                        add(targets.optString(targetIndex))
+                                        val target = targets.optString(targetIndex)
+                                        if (target.isBlank()) throw IOException("Evidence index contains an invalid delivery target")
+                                        add(target)
                                     }
                                 }
                             } ?: emptySet(),
@@ -360,7 +374,10 @@ class EvidenceStore(context: Context) {
                     )
                 }
             }
-        }.getOrDefault(emptyList())
+        } catch (error: Exception) {
+            if (error is IOException) throw error
+            throw IOException("Evidence index is unreadable; refusing to overwrite or discard stored records", error)
+        }
     }
 
     private fun saveRecords(records: List<EvidenceRecord>) {
