@@ -95,7 +95,7 @@ fun hasPhoneState(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
         PackageManager.PERMISSION_GRANTED
 
-fun batterySettingsIntent(context: Context): Intent =
+fun batterySettingsIntent(): Intent =
     Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 
 /**
