@@ -1,5 +1,7 @@
 package com.deeper.vigil.notify
 
+import java.io.File
+import java.io.RandomAccessFile
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -30,6 +32,47 @@ class EmailSenderConfigurationTest {
     fun malformedRecipientFailsBeforeOpeningNetworkConnection() {
         assertInvalid {
             EmailSender.send("device@example.com", "app-password", listOf("not-an-email"), "subject", "body")
+        }
+    }
+
+
+    @Test
+    fun oversizedAttachmentIsRejectedBeforeOpeningNetworkConnection() {
+        val file = File.createTempFile("vigil-email-test", ".bin")
+        try {
+            RandomAccessFile(file, "rw").use { it.setLength(EmailSender.MAX_ATTACHMENT_BYTES + 1) }
+            assertInvalid {
+                EmailSender.sendWithAttachment(
+                    "device@example.com",
+                    "app-password",
+                    listOf("owner@example.com"),
+                    "subject",
+                    "body",
+                    EmailAttachment(file, "application/octet-stream"),
+                )
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun mimeTypeHeaderInjectionIsRejectedBeforeOpeningNetworkConnection() {
+        val file = File.createTempFile("vigil-email-test", ".jpg")
+        try {
+            file.writeBytes(byteArrayOf(1))
+            assertInvalid {
+                EmailSender.sendWithAttachment(
+                    "device@example.com",
+                    "app-password",
+                    listOf("owner@example.com"),
+                    "subject",
+                    "body",
+                    EmailAttachment(file, "image/jpeg\\r\\nX-Injected: true"),
+                )
+            }
+        } finally {
+            file.delete()
         }
     }
 
