@@ -11,6 +11,7 @@ This document records verified code changes and remaining work. It is not a clai
 - Telegram alert delivery now checks both HTTP status and the Bot API `ok` field rather than treating every HTTP 200 as success. Scheduled polling no longer performs a 25-second long poll on the broadcast receiver thread.
 - SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted, TLS hostname verification is explicitly enabled, and attachment filenames are restricted to safe characters.
 - Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
+- Evidence content is encrypted before it is written to the private evidence directory. AES-GCM authentication rejects altered files and associated data prevents moving a valid ciphertext to another evidence record. Decrypted delivery copies are removed after each attempt.
 - The internal dead-mode close broadcast is protected by a signature-level app permission and registered with AndroidX receiver flags; the protected system `ACTION_CLOSE_SYSTEM_DIALOGS` broadcast is not sent.
 - Remote ringing can be stopped with `/ring stop` or the lock-screen notification action; the same stop path restores the previous alarm volume and interruption filter.
 - Battery optimization setup opens Android's general battery-optimization settings instead of requesting the restricted per-app exemption permission directly.
@@ -22,7 +23,10 @@ This document records verified code changes and remaining work. It is not a clai
 ## Remaining risks and platform limits
 
 - **Automatic lock-screen media capture is not implemented.** Android does not grant a normal app a camera/microphone start permission from a DeviceAdmin password-failure callback. Evidence selection is owner initiated. Any future camera/microphone capture must be explicitly started by the owner with runtime permissions and a compliant foreground-service notification.
-- **Evidence files do not yet have application-layer encryption at rest.** They are in app-private storage and excluded from backup, but a compromised/rooted device or a serious local compromise can expose them. Add a Keystore-backed encrypted evidence format before treating evidence storage as hardened.
+- New evidence imports are encrypted at rest with streaming AES-256-GCM. The non-exportable key is held in Android Keystore; each file has a random IV and authenticated version header, and associated data binds the ciphertext to its evidence ID, event ID, and media type.
+- Legacy plaintext evidence from earlier versions is migrated lazily on first delivery access. If Keystore access or migration fails, delivery fails closed and the original file is preserved; until a successful migration, that legacy file remains plaintext in app-private, no-backup storage.
+- Delivery decrypts to a short-lived app-private cache file and deletes it in a `finally` block after the upload attempt. A process crash during delivery can leave that temporary plaintext file until Android clears the cache; stale-cache cleanup and process-death behavior still need device validation.
+- The evidence index (IDs, event IDs, timestamps, source labels, and delivery status) remains in app-private SharedPreferences and is not separately encrypted.
 - **The current SIM comparison uses carrier/operator name, not a guaranteed unique SIM identity.** Android restricts access to identifiers such as ICCID for ordinary apps. Same-carrier SIM swaps may not be detected reliably.
 - **Silent background service mode is not reliable on modern Android.** Background execution limits and OEM battery management can stop it. The visible foreground-service mode is more dependable but must show an Android notification; scheduled work can be delayed.
 - DeviceAdmin callbacks cover Android PIN/password/pattern authentication events exposed by the platform; biometric failures are not available through this API. Device Admin does not make a regular app uninstall-proof.
@@ -40,11 +44,12 @@ This document records verified code changes and remaining work. It is not a clai
 6. Test evidence size/type/path validation and cleanup after deletion.
 7. Test release signing: signed only with the configured release keystore; otherwise unsigned.
 8. Run static analysis/dependency checks and inspect the final merged diff before any release.
+9. On physical Android devices, verify Android Keystore key creation/retrieval, key invalidation behavior, legacy plaintext migration, tampered/truncated file rejection, process death during delivery, and cleanup of temporary decrypted cache files.
 
 ## CI status snapshot
 
-- [Build #163](https://github.com/Deeper1deep/Vigil/actions/runs/51699922460), on commit `9ffd01ababe7f3ace3b5261b63fa839df87175f7`, completed successfully: unit tests, Android lint, debug APK, release APK, and artifact uploads all passed. The release artifact was labeled `vigil-release-signed`, confirming CI had usable release-signing secrets for that run.
-- Build #163 predates the later remote-ring integration, version alignment, battery-settings policy change, and final warning cleanup. Its lint report had 0 errors and 28 warnings; several obsolete API guards and the restricted battery exemption request have since been addressed.
-- Builds #164 and #165 were running on intermediate commits. Their results do not validate the current branch head.
-- The latest changes still require a complete CI run (unit tests, lint, debug/release builds) before the branch can be considered validated.
-- The pull request remains open and draft. The branch is not merged into `main`; do not merge or publish without explicit owner approval.
+- [Build #175](https://github.com/Deeper1deep/Vigil/actions/runs/51701137738), on commit `e57ea272e23ed718744d1e5bda0e3efb3d6e7282`, completed successfully: unit tests, Android lint, debug APK, signed release APK, and artifact uploads all passed. This run includes the production AES-GCM evidence storage and record-bound associated data.
+- [Build #176](https://github.com/Deeper1deep/Vigil/actions/runs/51701150351), on current code commit `988dbf478b41b88779da6ef945b54b3bdabc9e4b`, has passed unit tests, Android lint, and debug APK. Its release APK step was still running at the last status check; the only source change after Build #175 was an additional associated-data mismatch test.
+- Latest lint report: 0 errors and 13 warnings. Remaining warnings concern target SDK 34, available dependency updates, the adaptive-icon resource qualifier, and launcher icon artwork; dependency and target-SDK upgrades are intentionally deferred for compatibility testing.
+- The PR remains open and draft. The development branch is synchronized with `main` (0 commits behind) but is not merged. Do not merge or publish without explicit owner approval.
+- Release signing remains fail-closed: if signing secrets are absent, the release APK is intentionally unsigned; Build #175 confirms the configured CI environment produced a signed artifact.
