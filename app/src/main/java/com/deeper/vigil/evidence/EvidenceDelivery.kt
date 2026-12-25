@@ -1,10 +1,13 @@
 package com.deeper.vigil.evidence
 
 import android.content.Context
+import com.deeper.vigil.data.EventLog
+import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.notify.EmailAttachment
 import com.deeper.vigil.notify.EmailSender
+import com.deeper.vigil.notify.EmailAttachmentTooLargeException
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -60,6 +63,7 @@ object EvidenceDelivery {
 
         var delivered = 0
         var failed = 0
+        var permanentlyFailed = 0
         store.pending().forEach { record ->
             var hadFailure = false
             var lastError = "Evidence delivery is incomplete"
@@ -72,7 +76,7 @@ object EvidenceDelivery {
             }
 
             try {
-                if (telegramTarget != null && telegramTarget !in record.deliveredTargets) {
+                if (telegramTarget != null && telegramTarget !in record.deliveredTargets && telegramTarget !in record.permanentlyFailedTargets) {
                     try {
                         sendDocument(token, chatId, file, record)
                         store.markTargetDelivered(record.id, telegramTarget)
@@ -82,7 +86,7 @@ object EvidenceDelivery {
                     }
                 }
 
-                if (emailTarget != null && emailTarget !in record.deliveredTargets) {
+                if (emailTarget != null && emailTarget !in record.deliveredTargets && emailTarget !in record.permanentlyFailedTargets) {
                     try {
                         EmailSender.sendWithAttachment(
                             from = settings.smtpUser,
@@ -97,6 +101,9 @@ object EvidenceDelivery {
                             ),
                         )
                         store.markTargetDelivered(record.id, emailTarget)
+                    } catch (error: EmailAttachmentTooLargeException) {
+                        lastError = error.message ?: "Email attachment exceeds the supported size"
+                        store.markTargetPermanentlyFailed(record.id, emailTarget, lastError)
                     } catch (error: Exception) {
                         lastError = error.message ?: "Email upload failed"
                         hadFailure = true
@@ -104,10 +111,28 @@ object EvidenceDelivery {
                 }
 
                 val updated = store.list().firstOrNull { it.id == record.id }
-                val allTargetsDelivered = updated != null && targets.all { it in updated.deliveredTargets }
-                if (allTargetsDelivered) {
-                    store.markDelivered(record.id)
-                    delivered++
+                val allTargetsResolved = updated != null && targets.all {
+                    it in updated.deliveredTargets || it in updated.permanentlyFailedTargets
+                }
+                if (allTargetsResolved && updated != null) {
+                    if (updated.permanentlyFailedTargets.isNotEmpty()) {
+                        val permanentError = updated.lastError.ifBlank {
+                            "One or more destinations permanently rejected this evidence file"
+                        }
+                        store.markPermanentlyFailed(record.id, permanentError)
+                        EventLog(appContext).add(
+                            LogEntry(
+                                at = System.currentTimeMillis(),
+                                title = "تعذر تسليم دليل بشكل نهائي",
+                                detail = "الحدث ${record.eventId}: $permanentError. الملف محفوظ داخل التطبيق ويمكن إرساله عبر وجهة أخرى.",
+                                actor = "تسليم الأدلة",
+                            )
+                        )
+                        permanentlyFailed++
+                    } else {
+                        store.markDelivered(record.id)
+                        delivered++
+                    }
                 } else if (hadFailure) {
                     store.markFailed(record.id, lastError)
                     failed++
@@ -119,7 +144,11 @@ object EvidenceDelivery {
                 store.deleteDeliveryFile(file)
             }
         }
-        return EvidenceDeliverySummary(delivered, failed, null)
+        return EvidenceDeliverySummary(
+            delivered,
+            failed,
+            if (permanentlyFailed > 0) "$permanentlyFailed evidence item(s) have a permanent destination failure" else null,
+        )
     }
 
     private fun sendDocument(token: String, chatId: String, file: File, record: EvidenceRecord) {
