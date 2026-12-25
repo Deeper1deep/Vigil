@@ -9,7 +9,7 @@ This document records verified code changes and remaining work. It is not a clai
 - Secret storage fails closed. If Android Keystore-backed encrypted preferences cannot be opened or read, the app refuses to persist credentials in plaintext, removes the legacy plaintext fallback preferences, disables SMS command authentication, and blocks entry to the protected app UI rather than treating a missing hash as an unlocked state.
 - New SMS command secrets use 16 cryptographically random characters. SMS commands with future/expired timestamps are rejected, accepted message fingerprints are persisted to block replay, and command contents/arguments are redacted from security logs.
 - Telegram alert delivery now checks both HTTP status and the Bot API `ok` field rather than treating every HTTP 200 as success. Scheduled polling no longer performs a 25-second long poll on the broadcast receiver thread.
-- SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted, TLS hostname verification is explicitly enabled, and attachment filenames are restricted to safe characters.
+- SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted, TLS hostname verification is explicitly enabled, and attachment filenames are restricted to safe characters. Attachment MIME types are validated against a strict token pattern to prevent header injection, and email attachments are capped at 17 MB raw to leave room for Base64 expansion under Gmail's message-size ceiling; larger evidence should use Telegram.
 - Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
 - Evidence content is encrypted before it is written to the private evidence directory. AES-GCM authentication rejects altered files and associated data prevents moving a valid ciphertext to another evidence record. Decrypted delivery copies are removed after each attempt.
 - The internal dead-mode close broadcast is protected by a signature-level app permission and registered with AndroidX receiver flags; the protected system `ACTION_CLOSE_SYSTEM_DIALOGS` broadcast is not sent.
@@ -41,7 +41,7 @@ This document records verified code changes and remaining work. It is not a clai
 3. Test SMS invalid sender, wrong secret, future timestamp, expired message, and replay.
 4. Test Keystore unavailable/key invalidation and verify no secret is written to plaintext preferences.
 5. Test partial destination failures and confirm successful destinations are not resent.
-6. Test evidence size/type/path validation, cleanup after deletion, and stale decrypted-cache cleanup (including fresh/unrelated files).
+6. Test evidence size/type/path validation, email attachment limits and MIME header-injection rejection, cleanup after deletion, and stale decrypted-cache cleanup (including fresh/unrelated files).
 7. Test release signing: signed only with the configured release keystore; otherwise unsigned.
 8. Run static analysis/dependency checks and inspect the final merged diff before any release.
 9. On physical Android devices, verify Android Keystore key creation/retrieval, key invalidation behavior, legacy plaintext migration, tampered/truncated file rejection, process death during delivery, and cleanup of temporary decrypted cache files.
