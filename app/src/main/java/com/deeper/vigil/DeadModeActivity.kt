@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -72,18 +73,14 @@ class DeadModeActivity : ComponentActivity() {
         }
         runCatching {
             val filter = IntentFilter(ACTION_DEAD_MODE_OFF)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(
-                    receiver,
-                    filter,
-                    INTERNAL_BROADCAST_PERMISSION,
-                    null,
-                    Context.RECEIVER_NOT_EXPORTED,
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                registerReceiver(receiver, filter, INTERNAL_BROADCAST_PERMISSION, null)
-            }
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                INTERNAL_BROADCAST_PERMISSION,
+                null,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
         }
         offReceiver = receiver
 
