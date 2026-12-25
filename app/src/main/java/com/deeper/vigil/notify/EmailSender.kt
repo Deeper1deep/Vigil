@@ -9,7 +9,9 @@ import java.util.UUID
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
-class EmailAttachmentTooLargeException(message: String) : IOException(message)
+open class EmailPermanentFailureException(message: String) : IOException(message)
+
+class EmailAttachmentTooLargeException(message: String) : EmailPermanentFailureException(message)
 
 data class EmailAttachment(
     val file: File,
@@ -93,14 +95,12 @@ object EmailSender {
 
                 fun expect(code: String) {
                     val reply = readReply()
-                    if (!reply.startsWith(code)) error("smtp expected $code, got $reply")
+                    if (!reply.startsWith(code)) throw smtpFailure(reply, code)
                 }
 
                 fun expectOneOf(vararg codes: String) {
                     val reply = readReply()
-                    if (codes.none(reply::startsWith)) {
-                        error("smtp expected one of ${codes.joinToString(" or ")}, got $reply")
-                    }
+                    if (codes.none(reply::startsWith)) throw smtpFailure(reply, codes.joinToString(" or "))
                 }
 
                 fun command(line: String) {
@@ -173,6 +173,15 @@ object EmailSender {
         } catch (error: Exception) {
             runCatching { rawSocket.close() }
             throw error
+        }
+    }
+
+    private fun smtpFailure(reply: String, expected: String): IOException {
+        val responseCode = reply.take(3).toIntOrNull()
+        return if (responseCode in 500..599) {
+            EmailPermanentFailureException("SMTP permanently rejected the request (code $responseCode)")
+        } else {
+            IOException("SMTP expected $expected but received a temporary or invalid response")
         }
     }
 
