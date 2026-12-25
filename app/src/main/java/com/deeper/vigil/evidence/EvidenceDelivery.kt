@@ -22,6 +22,9 @@ object EvidenceDelivery {
     @Synchronized
     fun deliverPending(context: Context): EvidenceDeliverySummary {
         val appContext = context.applicationContext
+        val store = EvidenceStore(appContext)
+        // This method is synchronized, so another in-process delivery cannot be using a copy.
+        store.cleanupStaleDeliveryFiles()
         val settings = VigilSettings(appContext)
         val contacts = TrustedContacts(appContext)
         val token = settings.telegramBotToken
@@ -55,7 +58,6 @@ object EvidenceDelivery {
             return EvidenceDeliverySummary(0, 0, "No owner Telegram chat or email destination is configured")
         }
 
-        val store = EvidenceStore(appContext)
         var delivered = 0
         var failed = 0
         store.pending().forEach { record ->
