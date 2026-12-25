@@ -74,4 +74,22 @@ class EvidenceCryptoTest {
             crypto.decrypt(ByteArrayInputStream(bytes), ByteArrayOutputStream(), 10)
         }
     }
+
+    @Test
+    fun rejectsTruncatedHeader() {
+        assertThrows(IOException::class.java) {
+            crypto.decrypt(ByteArrayInputStream(byteArrayOf(0x56, 0x49, 0x47)), ByteArrayOutputStream(), 100)
+        }
+    }
+
+    @Test
+    fun rejectsTruncatedAuthenticationTag() {
+        val encrypted = ByteArrayOutputStream()
+        crypto.encrypt(ByteArrayInputStream("private evidence".toByteArray()), encrypted, 100)
+        val truncated = encrypted.toByteArray().copyOf(encrypted.size() - 1)
+
+        assertThrows(IOException::class.java) {
+            crypto.decrypt(ByteArrayInputStream(truncated), ByteArrayOutputStream(), 100)
+        }
+    }
 }
