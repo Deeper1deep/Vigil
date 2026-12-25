@@ -68,7 +68,7 @@ class EmailSenderConfigurationTest {
                     listOf("owner@example.com"),
                     "subject",
                     "body",
-                    EmailAttachment(file, "image/jpeg\\r\\nX-Injected: true"),
+                    EmailAttachment(file, "image/jpeg\r\nX-Injected: true"),
                 )
             }
         } finally {
