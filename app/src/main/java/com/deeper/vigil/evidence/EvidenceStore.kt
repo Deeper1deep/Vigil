@@ -131,7 +131,12 @@ class EvidenceStore(context: Context) {
         if (!stored.isFile) return null
 
         val encryptedRecord = if (safeName.endsWith(".enc")) currentRecord else migrateLegacyFile(currentRecord, stored)
+        val legacyName = "${encryptedRecord.id}.${encryptedRecord.mediaType.extension}"
+        val legacyFile = File(directory, legacyName)
         val encryptedFile = File(directory, encryptedRecord.fileName)
+        if (legacyFile != encryptedFile && legacyFile.exists() && !legacyFile.delete()) {
+            throw IOException("Unable to remove legacy plaintext evidence copy")
+        }
         if (!encryptedFile.isFile || encryptedFile.length() > MAX_FILE_BYTES + ENCRYPTION_OVERHEAD_BYTES) {
             throw IOException("Encrypted evidence file is missing or exceeds its size limit")
         }
@@ -193,9 +198,7 @@ class EvidenceStore(context: Context) {
                 encryptedFile.delete()
                 throw error
             }
-            if (!legacyFile.delete()) {
-                throw IOException("Encrypted evidence saved but legacy plaintext cleanup failed")
-            }
+            legacyFile.delete()
             return record.copy(fileName = encryptedName)
         } finally {
             temporary.delete()
@@ -230,7 +233,11 @@ class EvidenceStore(context: Context) {
         val records = readRecords()
         val record = records.firstOrNull { it.id == id } ?: return false
         File(directory, record.fileName).delete()
-        File(directory, "$id.${record.mediaType.extension}.enc").delete()
+        val storedName = File(record.fileName).name
+        if (storedName == record.fileName) {
+            File(directory, storedName).delete()
+            if (storedName.endsWith(".enc")) File(directory, storedName.removeSuffix(".enc")).delete()
+        }
         saveRecords(records.filterNot { it.id == id })
         return true
     }
