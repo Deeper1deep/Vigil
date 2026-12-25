@@ -13,7 +13,8 @@ so plainly where Android does not allow something.
   owner's code is entered after five taps in the corner.
 - Alerts to Telegram and email on wrong unlock attempts, SIM change, airplane mode and low battery.
   Email goes out over SMTP with an app password the owner enters once in Settings; the credential is
-  stored encrypted on the device and never in the build.
+  stored encrypted on the device and never in the build. Email attachments are capped at 17 MB raw;
+  use Telegram for larger evidence files.
 - Alerts that are written while the phone has no connection are queued and sent when it comes back.
 - Commands are accepted only from the owner, only in a private Telegram chat. Groups and channels
   are refused, because a reply there would show the phone's position to everyone in it.
