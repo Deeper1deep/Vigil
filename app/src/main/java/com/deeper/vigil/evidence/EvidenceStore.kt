@@ -73,6 +73,11 @@ data class EvidenceRecord(
     val permanentlyFailedTargets: Set<String> = emptySet(),
 )
 
+internal fun hasUnresolvedDeliveryTarget(record: EvidenceRecord, targets: Set<String>): Boolean =
+    record.state != EvidenceDeliveryState.DELIVERED && targets.any { target ->
+        target !in record.deliveredTargets && target !in record.permanentlyFailedTargets
+    }
+
 /**
  * Private, app-internal evidence storage and durable delivery queue.
  *
@@ -146,11 +151,7 @@ class EvidenceStore(context: Context) {
 
     @Synchronized
     fun pending(targets: Set<String>): List<EvidenceRecord> = readRecords()
-        .filter { record ->
-            record.state != EvidenceDeliveryState.DELIVERED && targets.any { target ->
-                target !in record.deliveredTargets && target !in record.permanentlyFailedTargets
-            }
-        }
+        .filter { record -> hasUnresolvedDeliveryTarget(record, targets) }
         .sortedBy { it.createdAt }
 
     /**
