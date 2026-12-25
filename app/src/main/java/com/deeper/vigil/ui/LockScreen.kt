@@ -23,6 +23,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,9 +64,9 @@ fun LockScreen(
 
     val codeLength = remember { settings.lockCodeLength }
     var entered by remember { mutableStateOf("") }
-    var attempts by remember { mutableStateOf(settings.lockAttempts) }
+    var attempts by remember { mutableIntStateOf(settings.lockAttempts) }
     var message by remember { mutableStateOf("") }
-    var lockedUntil by remember { mutableStateOf(settings.lockoutUntil) }
+    var lockedUntil by remember { mutableLongStateOf(settings.lockoutUntil) }
 
     Column(
         Modifier
