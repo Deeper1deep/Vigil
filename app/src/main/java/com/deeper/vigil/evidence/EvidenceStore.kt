@@ -80,7 +80,7 @@ class EvidenceStore(context: Context) {
             val input = resolver.openInputStream(uri) ?: throw IOException("Unable to open selected media")
             input.use { sourceStream ->
                 temporary.outputStream().buffered().use { output ->
-                    copied = crypto.encrypt(sourceStream, output, MAX_FILE_BYTES)
+                    copied = crypto.encrypt(sourceStream, output, MAX_FILE_BYTES, evidenceAad(id, eventId, mediaType))
                 }
             }
             if (copied == 0L) throw IOException("Selected evidence file is empty")
@@ -145,7 +145,7 @@ class EvidenceStore(context: Context) {
         try {
             FileInputStream(encryptedFile).buffered().use { input ->
                 temporary.outputStream().buffered().use { output ->
-                    val decryptedSize = crypto.decrypt(input, output, MAX_FILE_BYTES)
+                    val decryptedSize = crypto.decrypt(input, output, MAX_FILE_BYTES, evidenceAad(encryptedRecord.id, encryptedRecord.eventId, encryptedRecord.mediaType))
                     if (decryptedSize != encryptedRecord.sizeBytes) {
                         throw IOException("Evidence size does not match its authenticated metadata")
                     }
@@ -182,7 +182,7 @@ class EvidenceStore(context: Context) {
         try {
             FileInputStream(legacyFile).buffered().use { input ->
                 temporary.outputStream().buffered().use { output ->
-                    val encryptedSize = crypto.encrypt(input, output, MAX_FILE_BYTES)
+                    val encryptedSize = crypto.encrypt(input, output, MAX_FILE_BYTES, evidenceAad(record.id, record.eventId, record.mediaType))
                     if (encryptedSize != record.sizeBytes) throw IOException("Legacy evidence size changed during migration")
                 }
             }
@@ -240,6 +240,9 @@ class EvidenceStore(context: Context) {
         saveRecords(records.filterNot { it.id == id })
         return true
     }
+
+    private fun evidenceAad(id: String, eventId: String, mediaType: EvidenceMediaType): ByteArray =
+        "$id|$eventId|${mediaType.name}".toByteArray(Charsets.UTF_8)
 
     private fun update(id: String, transform: (EvidenceRecord) -> EvidenceRecord): Boolean {
         val records = readRecords()
