@@ -100,17 +100,24 @@ class VigilService : Service() {
      */
     private fun startForegroundSafely(): Boolean {
         val notification = buildNotification()
-        val locationOk = com.deeper.vigil.security.hasFineLocation(this) &&
-            runCatching { getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled == true }
-                .getOrDefault(false)
-        val types = if (locationOk) {
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        }
         val started = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val locationOk = com.deeper.vigil.security.hasFineLocation(this) &&
+                    runCatching {
+                        val manager = getSystemService(android.location.LocationManager::class.java)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            manager?.isLocationEnabled == true
+                        } else {
+                            manager?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true ||
+                                manager?.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) == true
+                        }
+                    }.getOrDefault(false)
+                val types = if (locationOk) {
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                } else {
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                }
                 startForeground(NOTIFICATION_ID, notification, types)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
