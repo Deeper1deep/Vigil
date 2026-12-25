@@ -7,6 +7,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.UUID
 
 class EvidenceStoreIndexTest {
     @Test
@@ -16,7 +17,7 @@ class EvidenceStoreIndexTest {
         val previousValue = preferences.getString("records", null)
         val evidenceDirectory = File(context.noBackupFilesDir, "vigil_evidence")
         assertTrue(evidenceDirectory.exists() || evidenceDirectory.mkdirs())
-        val preservedFile = File(evidenceDirectory, "index-corruption-sentinel.jpg.enc")
+        val preservedFile = File(evidenceDirectory, "index-corruption-${UUID.randomUUID()}.jpg.enc")
         val originalBytes = byteArrayOf(7, 11, 19, 23)
         preservedFile.writeBytes(originalBytes)
 
