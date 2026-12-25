@@ -8,10 +8,10 @@ This document records verified code changes and remaining work. It is not a clai
 - Telegram ownership is no longer assigned to whoever sends the bot the first message. The owner must enter their numeric Telegram user ID locally; only that account can bind the private alert chat. Non-private chats are rejected.
 - Secret storage fails closed. If Android Keystore-backed encrypted preferences cannot be opened or read, the app refuses to persist credentials in plaintext, removes the legacy plaintext fallback preferences, disables SMS command authentication, and blocks entry to the protected app UI rather than treating a missing hash as an unlocked state.
 - New SMS command secrets use 16 cryptographically random characters. SMS commands with future/expired timestamps are rejected, accepted message fingerprints are persisted to block replay, and command contents/arguments are redacted from security logs.
-- Telegram alert delivery checks both HTTP status and the Bot API `ok` field. Scheduled polling does not perform a long poll on the broadcast receiver thread.
+- Telegram alert delivery checks both HTTP status and the Bot API `ok` field. Evidence uploads classify Telegram client/API errors 4xx (except rate-limit 429) as permanent for that destination; 429 and server/network failures remain retryable. Scheduled polling does not perform a long poll on the broadcast receiver thread.
 - SMTP settings and recipient addresses are validated before connecting; SMTP RCPT replies 250 and 251 are accepted, TLS hostname verification is explicitly enabled, and attachment filenames are restricted to safe characters. Attachment MIME types are validated against a strict token pattern to prevent header injection. Email evidence attachments are capped at 17 MiB raw to leave room for Base64 expansion under Gmail's message-size ceiling; larger evidence should use Telegram.
 - Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
-- Evidence content is encrypted before it is written to the private evidence directory. AES-GCM authentication rejects altered files and associated data prevents moving a valid ciphertext to another evidence record. Decrypted delivery copies are removed after each attempt.
+- Evidence content is encrypted before it is written to the private evidence directory. AES-GCM authentication rejects altered files and associated data prevents moving a valid ciphertext to another evidence record. Decrypted delivery copies are removed after each attempt. Android instrumentation tests now exercise real Android Keystore key creation/retrieval, non-exportability, encryption/decryption, and tamper rejection on an API 34 emulator.
 - Evidence delivery records success independently for each configured destination. A destination that has accepted a file is skipped on subsequent retries while transiently failed destinations are retried. Target-specific permanent failures are persisted separately. Oversized email attachments, invalid local email configuration, and explicit SMTP 5xx rejections are classified as permanent for that email target rather than retried forever; transient SMTP/network failures remain retryable. The evidence remains encrypted and retained, a user-visible event is logged, and newly configured destinations can still receive the same record. When all currently configured targets are resolved but at least one is permanently failed, the record enters `FAILED_PERMANENT` and is excluded from routine retry until a new unresolved destination is configured.
 - The internal dead-mode close broadcast is protected by a signature-level app permission and registered with AndroidX receiver flags; the protected system `ACTION_CLOSE_SYSTEM_DIALOGS` broadcast is not sent.
 - Remote ringing can be stopped with `/ring stop` or the lock-screen notification action; the same stop path restores the previous alarm volume and interruption filter.
@@ -37,11 +37,11 @@ This document records verified code changes and remaining work. It is not a clai
 
 ## Required validation before a production release
 
-1. Run unit tests and both APK build variants on the latest branch head.
+1. Run unit tests, Android Keystore instrumentation tests on an API 34 emulator, and both APK build variants on the latest branch head.
 2. Test owner pairing with an unrelated Telegram account and verify it cannot claim or command the device.
 3. Test SMS invalid sender, wrong secret, future timestamp, expired message, and replay.
 4. Test Keystore unavailable/key invalidation and verify no secret is written to plaintext preferences.
-5. Test partial destination failures, confirm successful destinations are not resent, verify oversized email targets become terminal without infinite retry, and verify adding a new destination retries a previously terminal record.
+5. Test partial destination failures, confirm successful destinations are not resent, verify oversized email and permanent Telegram 4xx targets become terminal without infinite retry, keep 429/5xx retryable, and verify adding a new destination retries a previously terminal record.
 6. Test evidence size/type/path validation, email attachment limits and MIME header-injection rejection, cleanup after deletion, and stale decrypted-cache cleanup (including fresh/unrelated files).
 7. Test release signing: signed only with the configured release keystore; otherwise unsigned.
 8. Run static analysis/dependency checks and inspect the final PR diff before release.
@@ -50,7 +50,7 @@ This document records verified code changes and remaining work. It is not a clai
 
 ## CI status snapshot
 
-- [Build #207](https://github.com/Deeper1deep/Vigil/actions/runs/51836650618), on head commit `12101afe6e45ae74abe87e7b4193a2226122091c`, completed successfully: unit tests, Android lint, debug APK, release APK, and all artifact uploads passed.
+- [Build #207](https://github.com/Deeper1deep/Vigil/actions/runs/51836650618), on earlier head commit `12101afe6e45ae74abe87e7b4193a2226122091c`, completed successfully: unit tests, Android lint, debug APK, release APK, and all artifact uploads passed. Later changes add permanent Telegram failure handling and an Android Keystore instrumentation test; their CI runs must pass before release.
 - Build #207 produced `vigil-release-signed`, `vigil-debug`, and `vigil-lint-report` artifacts. The release artifact is 1,274,187 bytes; the debug artifact is 10,704,553 bytes.
 - The Build #207 lint report contains **0 errors and 13 warnings**: target SDK 34 is behind the newest platform target; six dependency-version notices; one redundant `mipmap-anydpi-v26` folder warning because minSdk is 26; and five launcher-icon shape warnings. These are not build failures. Do not raise target SDK or upgrade AndroidX dependencies without compatibility testing on supported devices.
 - The PR remains open and draft. The feature branch is **0 commits behind and 183 commits ahead of `main`**; it is not merged.
