@@ -41,7 +41,7 @@ class EmailSenderConfigurationTest {
         val file = File.createTempFile("vigil-email-test", ".bin")
         try {
             RandomAccessFile(file, "rw").use { it.setLength(EmailSender.MAX_ATTACHMENT_BYTES + 1) }
-            assertInvalid {
+            try {
                 EmailSender.sendWithAttachment(
                     "device@example.com",
                     "app-password",
@@ -50,6 +50,9 @@ class EmailSenderConfigurationTest {
                     "body",
                     EmailAttachment(file, "application/octet-stream"),
                 )
+                fail("Expected oversized evidence to be permanently rejected")
+            } catch (_: EmailAttachmentTooLargeException) {
+                // The delivery worker can now distinguish a permanent size limit from a retryable network failure.
             }
         } finally {
             file.delete()
