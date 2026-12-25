@@ -2,7 +2,6 @@ package com.deeper.vigil.evidence
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
-import javax.crypto.AEADBadTagException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
