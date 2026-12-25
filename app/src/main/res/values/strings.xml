@@ -2,5 +2,5 @@
 <resources>
     <string name="app_name">Vigil</string>
     <string name="admin_label">Vigil — حماية التليفون</string>
-    <string name="admin_description">بيمنع إلغاء تثبيت Vigil ويقفل التليفون لو حد حاول يلغي الحماية.</string>
+    <string name="admin_description">يستخدم صلاحيات مدير الجهاز للقفل والمسح عن بُعد عند تفعيلها. لإزالة التطبيق، يجب إلغاء تفعيل مدير الجهاز أولاً.</string>
 </resources>
