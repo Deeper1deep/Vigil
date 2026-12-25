@@ -73,10 +73,16 @@ class DeadModeActivity : ComponentActivity() {
         runCatching {
             val filter = IntentFilter(ACTION_DEAD_MODE_OFF)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                registerReceiver(
+                    receiver,
+                    filter,
+                    INTERNAL_BROADCAST_PERMISSION,
+                    null,
+                    Context.RECEIVER_NOT_EXPORTED,
+                )
             } else {
                 @Suppress("DEPRECATION")
-                registerReceiver(receiver, filter)
+                registerReceiver(receiver, filter, INTERNAL_BROADCAST_PERMISSION, null)
             }
         }
         offReceiver = receiver
@@ -123,6 +129,7 @@ class DeadModeActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_DEAD_MODE_OFF = "com.deeper.vigil.DEAD_MODE_OFF"
+        const val INTERNAL_BROADCAST_PERMISSION = "com.deeper.vigil.permission.INTERNAL_BROADCAST"
         private const val MAX_RELAUNCHES = 40
     }
 }
