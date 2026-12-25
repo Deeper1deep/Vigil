@@ -238,7 +238,7 @@ fun OnboardingScreen(
                 Divider()
                 PermissionRow(
                     title = "استثناء البطارية",
-                    subtitle = "يمنع النظام إنه يوقفه في الخلفية",
+                    subtitle = "يفتح إعدادات تحسين البطارية؛ السماح بالعمل في الخلفية يظل خاضعًا لسياسة أندرويد والشركة المصنعة",
                     granted = snapshot.batteryExempt,
                     icon = Icons.Filled.CheckCircle,
                 ) { context.startActivity(batterySettingsIntent(context)) }
