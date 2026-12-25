@@ -100,7 +100,8 @@ object CommandHandler {
                 settings.lockScreenArmed = false
                 // Tell a running dead-mode screen to close itself; the flag alone would leave it black.
                 context.sendBroadcast(
-                    Intent(DeadModeActivity.ACTION_DEAD_MODE_OFF).setPackage(context.packageName)
+                    Intent(DeadModeActivity.ACTION_DEAD_MODE_OFF).setPackage(context.packageName),
+                    DeadModeActivity.INTERNAL_BROADCAST_PERMISSION,
                 )
                 // ACTION_CLOSE_SYSTEM_DIALOGS is protected by a signature-level permission.
                 // A regular app must not broadcast it; Android closes its own system UI as needed.
