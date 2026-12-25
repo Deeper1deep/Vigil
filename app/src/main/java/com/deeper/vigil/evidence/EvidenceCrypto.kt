@@ -18,7 +18,7 @@ internal class EvidenceCrypto(
     private val keyProvider: EvidenceKeyProvider,
 ) {
     @Throws(IOException::class)
-    fun encrypt(input: InputStream, output: OutputStream, maxPlaintextBytes: Long): Long {
+    fun encrypt(input: InputStream, output: OutputStream, maxPlaintextBytes: Long, associatedData: ByteArray = byteArrayOf()): Long {
         val cipher = try {
             Cipher.getInstance(TRANSFORMATION).apply {
                 init(Cipher.ENCRYPT_MODE, keyProvider.getOrCreateKey())
@@ -33,6 +33,7 @@ internal class EvidenceCrypto(
         output.write(FORMAT_VERSION)
         output.write(iv.size)
         output.write(iv)
+        cipher.updateAAD(authenticatedHeader(iv, associatedData))
 
         var total = 0L
         val buffer = ByteArray(BUFFER_SIZE)
@@ -56,7 +57,7 @@ internal class EvidenceCrypto(
     }
 
     @Throws(IOException::class)
-    fun decrypt(input: InputStream, output: OutputStream, maxPlaintextBytes: Long): Long {
+    fun decrypt(input: InputStream, output: OutputStream, maxPlaintextBytes: Long, associatedData: ByteArray = byteArrayOf()): Long {
         val data = DataInputStream(input)
         val magic = ByteArray(MAGIC.size)
         try {
@@ -87,6 +88,7 @@ internal class EvidenceCrypto(
         val cipher = try {
             Cipher.getInstance(TRANSFORMATION).apply {
                 init(Cipher.DECRYPT_MODE, keyProvider.getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+                updateAAD(authenticatedHeader(iv, associatedData))
             }
         } catch (error: GeneralSecurityException) {
             throw IOException("Unable to initialize evidence decryption", error)
@@ -122,6 +124,9 @@ internal class EvidenceCrypto(
         output.flush()
         return total
     }
+
+    private fun authenticatedHeader(iv: ByteArray, associatedData: ByteArray): ByteArray =
+        MAGIC + byteArrayOf(FORMAT_VERSION.toByte(), iv.size.toByte()) + iv + associatedData
 
     private companion object {
         val MAGIC = byteArrayOf(0x56, 0x49, 0x47, 0x45, 0x56) // VIGEV
