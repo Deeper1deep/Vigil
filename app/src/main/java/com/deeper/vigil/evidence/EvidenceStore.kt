@@ -9,6 +9,37 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.util.UUID
 
+/**
+ * Removes only expired decrypted delivery copies directly inside the app cache directory.
+ * Canonical-parent validation prevents a matching symlink from targeting another directory.
+ */
+internal fun cleanupStaleDeliveryFiles(
+    cacheDirectory: File,
+    nowMillis: Long,
+    maxAgeMillis: Long,
+): Int {
+    require(maxAgeMillis > 0) { "maxAgeMillis must be positive" }
+    val canonicalCache = cacheDirectory.canonicalFile
+    return cacheDirectory.listFiles()
+        .orEmpty()
+        .count { file ->
+            val modifiedAt = file.lastModified()
+            val isExpired = modifiedAt > 0L &&
+                modifiedAt <= nowMillis &&
+                nowMillis - modifiedAt >= maxAgeMillis
+            if (
+                file.isFile &&
+                file.name.startsWith("vigil-delivery-") &&
+                file.canonicalFile.parentFile == canonicalCache &&
+                isExpired
+            ) {
+                file.delete()
+            } else {
+                false
+            }
+        }
+}
+
 enum class EvidenceMediaType(val mimeType: String, val extension: String) {
     IMAGE_JPEG("image/jpeg", "jpg"),
     IMAGE_PNG("image/png", "png"),
@@ -158,6 +189,10 @@ class EvidenceStore(context: Context) {
             throw IOException("Unable to decrypt evidence file", error)
         }
     }
+
+    /** Remove decrypted delivery copies left behind by a process that died during upload. */
+    fun cleanupStaleDeliveryFiles(nowMillis: Long = System.currentTimeMillis()): Int =
+        cleanupStaleDeliveryFiles(appContext.cacheDir, nowMillis, STALE_DELIVERY_FILE_AGE_MS)
 
     @Synchronized
     fun deleteDeliveryFile(file: File) {
@@ -326,6 +361,7 @@ class EvidenceStore(context: Context) {
         const val MAX_FILE_BYTES = 50L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 250L * 1024 * 1024
         const val MAX_ITEMS = 100
+        const val STALE_DELIVERY_FILE_AGE_MS = 60L * 60L * 1000L
         private const val PREFS_NAME = "vigil_evidence_index"
         private const val KEY_RECORDS = "records"
         private const val DIRECTORY_NAME = "vigil_evidence"
