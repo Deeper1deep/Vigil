@@ -76,7 +76,7 @@ fun requestDeviceAdminIntent(context: Context): Intent =
         .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent(context))
         .putExtra(
             DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-            "Vigil بيستخدم مدير الجهاز عشان يمنع إلغاء التثبيت ويقفل التليفون عن بعد.",
+            "Vigil بيستخدم مدير الجهاز عشان يدعم القفل والمسح عن بعد. لازم تلغي تفعيله قبل إزالة التطبيق؛ لكنه لا يمنع مالك الجهاز من إزالة التطبيق نهائيًا.",
         )
 
 fun hasSms(context: Context): Boolean =
