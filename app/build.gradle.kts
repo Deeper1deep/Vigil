@@ -30,7 +30,6 @@ android {
         targetSdk = 34
         versionCode = 4
         versionName = "1.0.3"
-        manifestPlaceholders["devLauncher"] = "false"
     }
 
     signingConfigs {
@@ -47,7 +46,6 @@ android {
     buildTypes {
         debug {
             // Debug builds keep a launcher icon so the app can be opened while building it.
-            manifestPlaceholders["devLauncher"] = "true"
         }
         release {
             // Never sign a release variant with the debug key. Without release secrets the APK
@@ -60,7 +58,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            manifestPlaceholders["devLauncher"] = "false"
         }
     }
 
