@@ -5,6 +5,7 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.util.UUID
 
@@ -51,6 +52,7 @@ class EvidenceStore(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val directory = File(appContext.noBackupFilesDir, DIRECTORY_NAME)
+    private val crypto = EvidenceCrypto(AndroidEvidenceKeyProvider)
 
     @Synchronized
     @Throws(IOException::class)
@@ -69,28 +71,23 @@ class EvidenceStore(context: Context) {
         }
 
         val id = UUID.randomUUID().toString()
-        val fileName = "$id.${mediaType.extension}"
+        val fileName = "$id.${mediaType.extension}.enc"
         val destination = File(directory, fileName)
+        val temporary = File(directory, ".$id.importing")
         var copied = 0L
 
         try {
             val input = resolver.openInputStream(uri) ?: throw IOException("Unable to open selected media")
             input.use { sourceStream ->
-                destination.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    while (true) {
-                        val count = sourceStream.read(buffer)
-                        if (count < 0) break
-                        copied += count
-                        if (copied > MAX_FILE_BYTES) throw IOException("Evidence file exceeds 50 MB")
-                        if (current.sumOf { it.sizeBytes } + copied > MAX_TOTAL_BYTES) {
-                            throw IOException("Evidence storage limit reached")
-                        }
-                        output.write(buffer, 0, count)
-                    }
+                temporary.outputStream().buffered().use { output ->
+                    copied = crypto.encrypt(sourceStream, output, MAX_FILE_BYTES)
                 }
             }
             if (copied == 0L) throw IOException("Selected evidence file is empty")
+            if (current.sumOf { it.sizeBytes } + copied > MAX_TOTAL_BYTES) {
+                throw IOException("Evidence storage limit reached")
+            }
+            if (!temporary.renameTo(destination)) throw IOException("Unable to finalize encrypted evidence file")
             val record = EvidenceRecord(
                 id = id,
                 eventId = eventId,
@@ -106,6 +103,7 @@ class EvidenceStore(context: Context) {
             saveRecords(current + record)
             return record
         } catch (error: Exception) {
+            temporary.delete()
             destination.delete()
             throw error
         }
@@ -119,12 +117,89 @@ class EvidenceStore(context: Context) {
         .filter { it.state != EvidenceDeliveryState.DELIVERED }
         .sortedBy { it.createdAt }
 
+    /**
+     * Returns a short-lived decrypted copy for a single delivery attempt.
+     * The caller must always invoke deleteDeliveryFile in a finally block.
+     */
     @Synchronized
+    @Throws(IOException::class)
     fun fileFor(record: EvidenceRecord): File? {
-        val safeName = File(record.fileName).name
-        if (safeName != record.fileName) return null
-        val file = File(directory, safeName)
-        return file.takeIf { it.isFile && it.length() == record.sizeBytes }
+        val currentRecord = readRecords().firstOrNull { it.id == record.id } ?: return null
+        val safeName = File(currentRecord.fileName).name
+        if (safeName != currentRecord.fileName) return null
+        val stored = File(directory, safeName)
+        if (!stored.isFile) return null
+
+        val encryptedRecord = if (safeName.endsWith(".enc")) currentRecord else migrateLegacyFile(currentRecord, stored)
+        val encryptedFile = File(directory, encryptedRecord.fileName)
+        if (!encryptedFile.isFile || encryptedFile.length() > MAX_FILE_BYTES + ENCRYPTION_OVERHEAD_BYTES) {
+            throw IOException("Encrypted evidence file is missing or exceeds its size limit")
+        }
+
+        val temporary = File(appContext.cacheDir, "vigil-delivery-${UUID.randomUUID()}.${encryptedRecord.mediaType.extension}")
+        try {
+            FileInputStream(encryptedFile).buffered().use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val decryptedSize = crypto.decrypt(input, output, MAX_FILE_BYTES)
+                    if (decryptedSize != encryptedRecord.sizeBytes) {
+                        throw IOException("Evidence size does not match its authenticated metadata")
+                    }
+                }
+            }
+            return temporary
+        } catch (error: Exception) {
+            temporary.delete()
+            if (error is IOException) throw error
+            throw IOException("Unable to decrypt evidence file", error)
+        }
+    }
+
+    @Synchronized
+    fun deleteDeliveryFile(file: File) {
+        runCatching {
+            if (file.canonicalFile.parentFile == appContext.cacheDir.canonicalFile &&
+                file.name.startsWith("vigil-delivery-")
+            ) {
+                file.delete()
+            }
+        }
+    }
+
+    /** Encrypts files created by the previous plaintext format without deleting the original first. */
+    @Throws(IOException::class)
+    private fun migrateLegacyFile(record: EvidenceRecord, legacyFile: File): EvidenceRecord {
+        if (legacyFile.length() != record.sizeBytes || legacyFile.length() > MAX_FILE_BYTES) {
+            throw IOException("Legacy evidence file is missing or changed")
+        }
+        val encryptedName = "${record.id}.${record.mediaType.extension}.enc"
+        val encryptedFile = File(directory, encryptedName)
+        val temporary = File(directory, ".${record.id}.migrating")
+        try {
+            FileInputStream(legacyFile).buffered().use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val encryptedSize = crypto.encrypt(input, output, MAX_FILE_BYTES)
+                    if (encryptedSize != record.sizeBytes) throw IOException("Legacy evidence size changed during migration")
+                }
+            }
+            if (encryptedFile.exists() && !encryptedFile.delete()) {
+                throw IOException("Unable to replace stale encrypted evidence")
+            }
+            if (!temporary.renameTo(encryptedFile)) throw IOException("Unable to finalize encrypted evidence migration")
+            val records = readRecords()
+            val updated = records.map { if (it.id == record.id) it.copy(fileName = encryptedName) else it }
+            try {
+                saveRecords(updated)
+            } catch (error: Exception) {
+                encryptedFile.delete()
+                throw error
+            }
+            if (!legacyFile.delete()) {
+                throw IOException("Encrypted evidence saved but legacy plaintext cleanup failed")
+            }
+            return record.copy(fileName = encryptedName)
+        } finally {
+            temporary.delete()
+        }
     }
 
     @Synchronized
@@ -155,6 +230,7 @@ class EvidenceStore(context: Context) {
         val records = readRecords()
         val record = records.firstOrNull { it.id == id } ?: return false
         File(directory, record.fileName).delete()
+        File(directory, "$id.${record.mediaType.extension}.enc").delete()
         saveRecords(records.filterNot { it.id == id })
         return true
     }
@@ -243,5 +319,6 @@ class EvidenceStore(context: Context) {
         private const val DIRECTORY_NAME = "vigil_evidence"
         private const val MAX_SOURCE_LENGTH = 64
         private const val MAX_ERROR_LENGTH = 240
+        private const val ENCRYPTION_OVERHEAD_BYTES = 64L
     }
 }
