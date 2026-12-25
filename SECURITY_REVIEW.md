@@ -50,8 +50,9 @@ This document records verified code changes and remaining work. It is not a clai
 
 ## CI status snapshot
 
-- [Build #190](https://github.com/Deeper1deep/Vigil/actions/runs/51829441682), on commit `ca3c3c3857c363e5d99f5e1c2797403d4c542d93`, completed successfully: unit tests, Android lint, debug APK, release APK, and all artifact uploads passed. CI published a signed release artifact named `vigil-release-signed`.
-- Build #190 produced a lint report artifact; the detailed current warning count should be read from that report before final release rather than inferred from older runs.
-- The PR remains open and draft. The development branch is synchronized with `main` (0 commits behind) but is not merged.
+- [Build #207](https://github.com/Deeper1deep/Vigil/actions/runs/51836650618), on head commit `12101afe6e45ae74abe87e7b4193a2226122091c`, completed successfully: unit tests, Android lint, debug APK, release APK, and all artifact uploads passed.
+- Build #207 produced `vigil-release-signed`, `vigil-debug`, and `vigil-lint-report` artifacts. The release artifact is 1,274,187 bytes; the debug artifact is 10,704,553 bytes.
+- The Build #207 lint report contains **0 errors and 13 warnings**: target SDK 34 is behind the newest platform target; six dependency-version notices; one redundant `mipmap-anydpi-v26` folder warning because minSdk is 26; and five launcher-icon shape warnings. These are not build failures. Do not raise target SDK or upgrade AndroidX dependencies without compatibility testing on supported devices.
+- The PR remains open and draft. The feature branch is **0 commits behind and 183 commits ahead of `main`**; it is not merged.
 - The owner has authorized merge into `main` and publication of a release once the project is fully complete and required validation passes. Do not merge or publish before that condition is met.
-- Release signing remains fail-closed: if signing secrets are absent, the release APK is intentionally unsigned; Build #190 confirms the configured CI environment produced a signed artifact.
+- CI labels the release artifact as signed when the configured keystore and store-password secrets are present. The actual release signing configuration must still be verified as part of final release validation.
