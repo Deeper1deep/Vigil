@@ -20,6 +20,11 @@ import java.util.UUID
  * Uploads owner-selected evidence files to configured owner destinations.
  * Call from a worker/background thread. No media is captured by this class.
  */
+internal class TelegramPermanentFailureException(message: String) : IOException(message)
+
+internal fun isPermanentTelegramResponse(code: Int): Boolean =
+    code in 400..499 && code != 429
+
 object EvidenceDelivery {
 
     @Synchronized
@@ -80,6 +85,9 @@ object EvidenceDelivery {
                     try {
                         sendDocument(token, chatId, file, record)
                         store.markTargetDelivered(record.id, telegramTarget)
+                    } catch (error: TelegramPermanentFailureException) {
+                        lastError = error.message ?: "Telegram permanently rejected this evidence"
+                        store.markTargetPermanentlyFailed(record.id, telegramTarget, lastError)
                     } catch (error: Exception) {
                         lastError = error.message ?: "Telegram upload failed"
                         hadFailure = true
@@ -195,9 +203,14 @@ object EvidenceDelivery {
                 ?.bufferedReader()
                 ?.use { it.readText() }
                 .orEmpty()
-            val ok = runCatching { JSONObject(response).optBoolean("ok", false) }.getOrDefault(false)
+            val payload = runCatching { JSONObject(response) }.getOrNull()
+            val ok = payload?.optBoolean("ok", false) == true
+            val apiCode = payload?.optInt("error_code", code) ?: code
             if (code !in 200..299 || !ok) {
-                throw IOException("Telegram upload failed (HTTP $code)")
+                if (isPermanentTelegramResponse(apiCode)) {
+                    throw TelegramPermanentFailureException("Telegram permanently rejected the upload (HTTP/API $apiCode)")
+                }
+                throw IOException("Telegram upload failed temporarily (HTTP/API $apiCode)")
             }
         } finally {
             connection.disconnect()
