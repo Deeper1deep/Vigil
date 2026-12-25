@@ -245,7 +245,7 @@ class EvidenceStore(context: Context) {
     fun markTargetDelivered(id: String, target: String): Boolean = update(id) {
         it.copy(
             state = EvidenceDeliveryState.PENDING,
-            lastError = "",
+            lastError = if (it.permanentlyFailedTargets.isEmpty()) "" else it.lastError,
             deliveredTargets = it.deliveredTargets + target,
         )
     }
@@ -278,7 +278,7 @@ class EvidenceStore(context: Context) {
         it.copy(
             state = EvidenceDeliveryState.FAILED,
             attempts = it.attempts + 1,
-            lastError = error.take(MAX_ERROR_LENGTH),
+            lastError = if (it.permanentlyFailedTargets.isEmpty()) error.take(MAX_ERROR_LENGTH) else it.lastError,
         )
     }
 
