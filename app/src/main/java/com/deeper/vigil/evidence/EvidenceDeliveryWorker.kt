@@ -24,9 +24,9 @@ class EvidenceDeliveryWorker(
 ) : Worker(appContext, params) {
 
     override fun doWork(): Result = try {
-        runCatching { AlertDispatcher.flushQueue(applicationContext) }
+        val alertsDrained = AlertDispatcher.flushQueue(applicationContext)
         val summary = EvidenceDelivery.deliverPending(applicationContext)
-        if (summary.failed > 0) Result.retry() else Result.success()
+        if (!alertsDrained || summary.failed > 0) Result.retry() else Result.success()
     } catch (_: Exception) {
         Result.retry()
     }
