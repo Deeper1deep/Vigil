@@ -16,6 +16,8 @@ class EvidenceDeliveryResponseTest {
     @Test
     fun rateLimitsAndServerErrorsRemainRetryable() {
         assertFalse(isPermanentTelegramResponse(408))
+        assertFalse(isPermanentTelegramResponse(409))
+        assertFalse(isPermanentTelegramResponse(425))
         assertFalse(isPermanentTelegramResponse(429))
         assertFalse(isPermanentTelegramResponse(500))
         assertFalse(isPermanentTelegramResponse(503))
