@@ -333,12 +333,7 @@ class VigilService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
+        val builder = Notification.Builder(this, CHANNEL_ID)
         return builder
             .setContentTitle("Vigil شغال")
             .setContentText("بيحمي التليفون في الخلفية")
@@ -384,7 +379,7 @@ class VigilService : Service() {
             return runCatching {
                 // Only the visible mode promises a foreground notification. Starting a foreground
                 // service and then not calling startForeground crashes the app on Android 8+.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && visible) {
+                if (visible) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
