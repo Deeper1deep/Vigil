@@ -64,7 +64,7 @@ object EvidenceDelivery {
         var delivered = 0
         var failed = 0
         var permanentlyFailed = 0
-        store.pending().forEach { record ->
+        store.pending(targets.toSet()).forEach { record ->
             var hadFailure = false
             var lastError = "Evidence delivery is incomplete"
             val file = try {
@@ -115,7 +115,7 @@ object EvidenceDelivery {
                     it in updated.deliveredTargets || it in updated.permanentlyFailedTargets
                 }
                 if (allTargetsResolved && updated != null) {
-                    if (updated.permanentlyFailedTargets.isNotEmpty()) {
+                    if (targets.any { it in updated.permanentlyFailedTargets }) {
                         val permanentError = updated.lastError.ifBlank {
                             "One or more destinations permanently rejected this evidence file"
                         }
