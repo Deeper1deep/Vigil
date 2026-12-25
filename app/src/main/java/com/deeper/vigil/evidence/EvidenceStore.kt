@@ -56,7 +56,7 @@ enum class EvidenceMediaType(val mimeType: String, val extension: String) {
     }
 }
 
-enum class EvidenceDeliveryState { PENDING, FAILED, DELIVERED }
+enum class EvidenceDeliveryState { PENDING, FAILED, FAILED_PERMANENT, DELIVERED }
 
 data class EvidenceRecord(
     val id: String,
@@ -70,6 +70,7 @@ data class EvidenceRecord(
     val attempts: Int,
     val lastError: String,
     val deliveredTargets: Set<String> = emptySet(),
+    val permanentlyFailedTargets: Set<String> = emptySet(),
 )
 
 /**
@@ -145,7 +146,7 @@ class EvidenceStore(context: Context) {
 
     @Synchronized
     fun pending(): List<EvidenceRecord> = readRecords()
-        .filter { it.state != EvidenceDeliveryState.DELIVERED }
+        .filter { it.state != EvidenceDeliveryState.DELIVERED && it.state != EvidenceDeliveryState.FAILED_PERMANENT }
         .sortedBy { it.createdAt }
 
     /**
@@ -250,6 +251,24 @@ class EvidenceStore(context: Context) {
     }
 
     @Synchronized
+    fun markTargetPermanentlyFailed(id: String, target: String, error: String): Boolean = update(id) {
+        it.copy(
+            state = EvidenceDeliveryState.PENDING,
+            lastError = error.take(MAX_ERROR_LENGTH),
+            permanentlyFailedTargets = it.permanentlyFailedTargets + target,
+        )
+    }
+
+    @Synchronized
+    fun markPermanentlyFailed(id: String, error: String): Boolean = update(id) {
+        it.copy(
+            state = EvidenceDeliveryState.FAILED_PERMANENT,
+            attempts = it.attempts + 1,
+            lastError = error.take(MAX_ERROR_LENGTH),
+        )
+    }
+
+    @Synchronized
     fun markDelivered(id: String): Boolean = update(id) {
         it.copy(state = EvidenceDeliveryState.DELIVERED, lastError = "")
     }
@@ -325,6 +344,13 @@ class EvidenceStore(context: Context) {
                                     }
                                 }
                             } ?: emptySet(),
+                            permanentlyFailedTargets = item.optJSONArray("permanentlyFailedTargets")?.let { targets ->
+                                buildSet {
+                                    for (targetIndex in 0 until targets.length()) {
+                                        add(targets.optString(targetIndex))
+                                    }
+                                }
+                            } ?: emptySet(),
                         )
                     )
                 }
@@ -349,6 +375,9 @@ class EvidenceStore(context: Context) {
                     .put("lastError", record.lastError)
                     .put("deliveredTargets", JSONArray().apply {
                         record.deliveredTargets.forEach(::put)
+                    })
+                    .put("permanentlyFailedTargets", JSONArray().apply {
+                        record.permanentlyFailedTargets.forEach(::put)
                     })
             )
         }
