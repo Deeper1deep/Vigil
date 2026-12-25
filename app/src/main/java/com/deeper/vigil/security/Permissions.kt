@@ -96,7 +96,7 @@ fun hasPhoneState(context: Context): Boolean =
         PackageManager.PERMISSION_GRANTED
 
 fun batterySettingsIntent(context: Context): Intent =
-    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 
 /**
  * Opens the "Do Not Disturb access" list, where Vigil has to be allowed so it can ring
