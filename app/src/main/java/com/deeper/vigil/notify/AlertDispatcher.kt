@@ -62,10 +62,10 @@ object AlertDispatcher {
      * destination accepts them; if the process dies before removal, a duplicate is possible but
      * the alert is not silently discarded.
      */
-    fun flushQueue(context: Context) {
+    fun flushQueue(context: Context): Boolean {
         val appContext = context.applicationContext
-        if (!isOnline(appContext)) return
         val pending = PendingAlerts(appContext)
+        if (!isOnline(appContext)) return pending.list().isEmpty()
         pending.list().take(MAX_FLUSH_BATCH).forEach { item ->
             val delivered = runCatching {
                 sendToConfiguredDestinations(appContext, item.title, item.detail)
@@ -73,9 +73,11 @@ object AlertDispatcher {
             if (delivered) {
                 runCatching { pending.remove(item) }
             } else {
-                return
+                return false
             }
         }
+        // More than one batch may be queued; the caller must retry until the durable queue drains.
+        return pending.list().isEmpty()
     }
 
     @Synchronized
