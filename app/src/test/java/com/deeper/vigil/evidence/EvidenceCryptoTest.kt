@@ -41,6 +41,22 @@ class EvidenceCryptoTest {
     }
 
     @Test
+    fun rejectsEvidenceRecordIdentityMismatch() {
+        val encrypted = ByteArrayOutputStream()
+        val data = "evidence tied to one event".toByteArray()
+        crypto.encrypt(ByteArrayInputStream(data), encrypted, 100, "record-a|event-a".toByteArray())
+
+        assertThrows(IOException::class.java) {
+            crypto.decrypt(
+                ByteArrayInputStream(encrypted.toByteArray()),
+                ByteArrayOutputStream(),
+                100,
+                "record-b|event-a".toByteArray(),
+            )
+        }
+    }
+
+    @Test
     fun rejectsPayloadLargerThanConfiguredLimit() {
         assertThrows(IOException::class.java) {
             crypto.encrypt(ByteArrayInputStream(ByteArray(101)), ByteArrayOutputStream(), 100)
