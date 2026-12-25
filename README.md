@@ -18,9 +18,7 @@ so plainly where Android does not allow something.
 - Commands are accepted only from the owner, only in a private Telegram chat. Groups and channels
   are refused, because a reply there would show the phone's position to everyone in it.
 - A log of everything that happened, with times.
-- No launcher entry in release builds; the app opens from the dialer with `*#*#84445#*#*`. The
-  launcher icon still exists, because the system uses it in Settings, in the app switcher and in the
-  installer.
+- The launcher icon is enabled by default so the owner can open the app after installation. The owner can hide it in Settings after setting a lock code, then reopen Vigil from the dialer with `*#*#84445#*#*`. Hiding the launcher does not remove the app from Android Settings or make it uninstall-proof.
 - Device admin, so lock and wipe work. It does not block an uninstall on a normal phone: Android only
   allows that for device-owner apps. What it does do is report the moment the admin is turned off.
 
