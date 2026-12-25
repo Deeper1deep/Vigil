@@ -60,6 +60,18 @@ class EmailSenderConfigurationTest {
     }
 
     @Test
+    fun smtpFiveHundredResponsesArePermanent() {
+        org.junit.Assert.assertTrue(isPermanentSmtpResponse("535 Authentication failed"))
+        org.junit.Assert.assertTrue(isPermanentSmtpResponse("552 Message size exceeded"))
+    }
+
+    @Test
+    fun smtpFourHundredAndMalformedResponsesRemainRetryable() {
+        org.junit.Assert.assertFalse(isPermanentSmtpResponse("451 Temporary local problem"))
+        org.junit.Assert.assertFalse(isPermanentSmtpResponse("not an SMTP response"))
+    }
+
+    @Test
     fun mimeTypeHeaderInjectionIsRejectedBeforeOpeningNetworkConnection() {
         val file = File.createTempFile("vigil-email-test", ".jpg")
         try {
