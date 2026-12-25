@@ -24,9 +24,7 @@ object EmailSender {
     private const val PORT = 465
     // Conservative raw-file ceiling: Base64 adds ~33%, plus MIME headers and message body.
     const val MAX_ATTACHMENT_BYTES = 17L * 1024L * 1024L
-    private val MIME_TYPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9!#    private const val PORT = 465
-^_.+-]*/[A-Za-z0-9][A-Za-z0-9!#    private const val PORT = 465
-^_.+-]*$")
+    private val MIME_TYPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*/[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
     fun send(from: String, appPassword: String, recipients: List<String>, subject: String, body: String) {
         sendInternal(from, appPassword, recipients, subject, body, null)
