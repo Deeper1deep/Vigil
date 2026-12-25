@@ -178,7 +178,7 @@ object EmailSender {
 
     private fun smtpFailure(reply: String, expected: String): IOException {
         val responseCode = reply.take(3).toIntOrNull()
-        return if (responseCode in 500..599) {
+        return if (responseCode != null && responseCode in 500..599) {
             EmailPermanentFailureException("SMTP permanently rejected the request (code $responseCode)")
         } else {
             IOException("SMTP expected $expected but received a temporary or invalid response")
