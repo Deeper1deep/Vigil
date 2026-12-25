@@ -23,7 +23,7 @@ import java.util.UUID
 internal class TelegramPermanentFailureException(message: String) : IOException(message)
 
 internal fun isPermanentTelegramResponse(code: Int): Boolean =
-    code in 400..499 && code != 429
+    code in 400..499 && code !in setOf(408, 409, 425, 429)
 
 object EvidenceDelivery {
 
