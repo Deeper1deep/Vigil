@@ -50,8 +50,14 @@ jobs:
           target: google_apis
           arch: x86_64
           profile: pixel_2
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          cores: 2
+          ram-size: 4096M
+          heap-size: 512M
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -wipe-data
           script: bash -c 'gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace; test_status=$?; mkdir -p app/build/diagnostics; adb logcat -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true; adb shell dumpsys activity exit-info com.deeper.vigil > app/build/diagnostics/process-exit-info.txt 2>&1 || true; adb shell dumpsys dropbox --print > app/build/diagnostics/dropbox.txt 2>&1 || true; exit "$test_status"'
 
       - name: Upload Android instrumentation diagnostics
