@@ -94,6 +94,7 @@ class EvidenceStore(context: Context) {
     @Synchronized
     @Throws(IOException::class)
     fun importFromUri(uri: Uri, eventId: String, source: String = "owner_selected"): EvidenceRecord {
+        synchronized(INDEX_LOCK) {
         require(eventId.isNotBlank()) { "eventId must not be blank" }
         val resolver = appContext.contentResolver
         val mediaType = EvidenceMediaType.fromMimeType(resolver.getType(uri))
@@ -144,15 +145,18 @@ class EvidenceStore(context: Context) {
             destination.delete()
             throw error
         }
+            }
     }
 
-    @Synchronized
-    fun list(): List<EvidenceRecord> = readRecords().sortedByDescending { it.createdAt }
+    fun list(): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
+        readRecords().sortedByDescending { it.createdAt }
+    }
 
-    @Synchronized
-    fun pending(targets: Set<String>): List<EvidenceRecord> = readRecords()
-        .filter { record -> hasUnresolvedDeliveryTarget(record, targets) }
-        .sortedBy { it.createdAt }
+    fun pending(targets: Set<String>): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
+        readRecords()
+            .filter { record -> hasUnresolvedDeliveryTarget(record, targets) }
+            .sortedBy { it.createdAt }
+    }
 
     /**
      * Returns a short-lived decrypted copy for a single delivery attempt.
@@ -161,6 +165,7 @@ class EvidenceStore(context: Context) {
     @Synchronized
     @Throws(IOException::class)
     fun fileFor(record: EvidenceRecord): File? {
+        synchronized(INDEX_LOCK) {
         val currentRecord = readRecords().firstOrNull { it.id == record.id } ?: return null
         val safeName = File(currentRecord.fileName).name
         if (safeName != currentRecord.fileName) return null
@@ -194,14 +199,16 @@ class EvidenceStore(context: Context) {
             if (error is IOException) throw error
             throw IOException("Unable to decrypt evidence file", error)
         }
+            }
     }
 
     /** Remove decrypted delivery copies left behind by a process that died during upload. */
     fun cleanupStaleDeliveryFiles(nowMillis: Long = System.currentTimeMillis()): Int =
-        cleanupStaleDeliveryFiles(appContext.cacheDir, nowMillis, STALE_DELIVERY_FILE_AGE_MS)
+        synchronized(INDEX_LOCK) {
+            cleanupStaleDeliveryFiles(appContext.cacheDir, nowMillis, STALE_DELIVERY_FILE_AGE_MS)
+        }
 
-    @Synchronized
-    fun deleteDeliveryFile(file: File) {
+    fun deleteDeliveryFile(file: File) = synchronized(INDEX_LOCK) {
         runCatching {
             if (file.canonicalFile.parentFile == appContext.cacheDir.canonicalFile &&
                 file.name.startsWith("vigil-delivery-")
@@ -246,49 +253,44 @@ class EvidenceStore(context: Context) {
         }
     }
 
-    @Synchronized
-    fun markTargetDelivered(id: String, target: String): Boolean = update(id) {
+    fun markTargetDelivered(id: String, target: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
         it.copy(
             state = EvidenceDeliveryState.PENDING,
             lastError = if (it.permanentlyFailedTargets.isEmpty()) "" else it.lastError,
             deliveredTargets = it.deliveredTargets + target,
         )
-    }
+    } }
 
-    @Synchronized
-    fun markTargetPermanentlyFailed(id: String, target: String, error: String): Boolean = update(id) {
+    fun markTargetPermanentlyFailed(id: String, target: String, error: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
         it.copy(
             state = EvidenceDeliveryState.PENDING,
             lastError = error.take(MAX_ERROR_LENGTH),
             permanentlyFailedTargets = it.permanentlyFailedTargets + target,
         )
-    }
+    } }
 
-    @Synchronized
-    fun markPermanentlyFailed(id: String, error: String): Boolean = update(id) {
+    fun markPermanentlyFailed(id: String, error: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
         it.copy(
             state = EvidenceDeliveryState.FAILED_PERMANENT,
             attempts = it.attempts + 1,
             lastError = error.take(MAX_ERROR_LENGTH),
         )
-    }
+    } }
 
-    @Synchronized
-    fun markDelivered(id: String): Boolean = update(id) {
+    fun markDelivered(id: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
         it.copy(state = EvidenceDeliveryState.DELIVERED, lastError = "")
-    }
+    } }
 
-    @Synchronized
-    fun markFailed(id: String, error: String): Boolean = update(id) {
+    fun markFailed(id: String, error: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
         it.copy(
             state = EvidenceDeliveryState.FAILED,
             attempts = it.attempts + 1,
             lastError = if (it.permanentlyFailedTargets.isEmpty()) error.take(MAX_ERROR_LENGTH) else it.lastError,
         )
-    }
+    } }
 
-    @Synchronized
     fun delete(id: String): Boolean {
+        synchronized(INDEX_LOCK) {
         val records = readRecords()
         val record = records.firstOrNull { it.id == id } ?: return false
         val storedName = File(record.fileName).name
@@ -300,6 +302,7 @@ class EvidenceStore(context: Context) {
             if (storedName.endsWith(".enc")) File(directory, storedName.removeSuffix(".enc")).delete()
         }
         return true
+            }
     }
 
     private fun evidenceAad(id: String, eventId: String, mediaType: EvidenceMediaType): ByteArray =
@@ -414,6 +417,7 @@ class EvidenceStore(context: Context) {
     }
 
     companion object {
+        private val INDEX_LOCK = Any()
         const val MAX_FILE_BYTES = 50L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 250L * 1024 * 1024
         const val MAX_ITEMS = 100
