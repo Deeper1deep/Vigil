@@ -105,9 +105,14 @@ fun ControlScreen() {
     var backup by remember { mutableStateOf(settings.backupTarget) }
     val evidenceStore = remember { EvidenceStore(context) }
     val evidenceScope = rememberCoroutineScope()
-    var evidenceItems by remember { mutableStateOf(runCatching { evidenceStore.list() }.getOrDefault(emptyList())) }
+    val initialEvidence = remember { runCatching { evidenceStore.list() } }
+    var evidenceItems by remember { mutableStateOf(initialEvidence.getOrDefault(emptyList())) }
     var evidenceMessage by remember { mutableStateOf("") }
-    var evidenceError by remember { mutableStateOf("") }
+    var evidenceError by remember {
+        mutableStateOf(
+            if (initialEvidence.isFailure) "تعذر قراءة سجل الأدلة. حفاظًا على الملفات، لم يتم اعتباره فارغًا أو استبداله." else ""
+        )
+    }
     val evidencePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             evidenceScope.launch {
