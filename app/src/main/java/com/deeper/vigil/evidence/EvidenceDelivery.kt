@@ -131,7 +131,7 @@ object EvidenceDelivery {
                             "One or more destinations permanently rejected this evidence file"
                         }
                         store.markPermanentlyFailed(record.id, permanentError)
-                        EventLog(appContext).add(
+                        EventLog(appContext).tryAdd(
                             LogEntry(
                                 at = System.currentTimeMillis(),
                                 title = "تعذر تسليم دليل بشكل نهائي",
