@@ -52,6 +52,21 @@ class SecureStore(context: Context) {
         }
     }
 
+    fun remove(key: String) {
+        val preferences = securePreferences
+        check(usable && preferences != null) {
+            "Secure storage is unavailable; refusing to mutate secrets in plaintext"
+        }
+        try {
+            check(preferences.edit().remove(key).commit()) {
+                "Unable to remove encrypted secret"
+            }
+        } catch (error: Exception) {
+            usable = false
+            throw IllegalStateException("Secure storage failed; secret removal was not confirmed", error)
+        }
+    }
+
     fun put(key: String, value: String) {
         val preferences = securePreferences
         check(usable && preferences != null) {
