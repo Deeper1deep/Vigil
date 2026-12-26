@@ -15,6 +15,12 @@ class PendingAlerts(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("vigil_pending", Context.MODE_PRIVATE)
 
     fun add(title: String, detail: String) = synchronized(LOCK) {
+        require(title.isNotBlank() && title.length <= MAX_TITLE_LENGTH) {
+            "Pending alert title is invalid"
+        }
+        require(detail.length <= MAX_DETAIL_LENGTH) {
+            "Pending alert detail exceeds its limit"
+        }
         val items = readItems().toMutableList()
         check(items.size < MAX) {
             "Pending alert queue is full; refusing to discard older alerts"
@@ -50,7 +56,12 @@ class PendingAlerts(context: Context) {
                 val at = item.optLong("at", -1L)
                 val title = item.optString("title")
                 val detail = item.optString("detail")
-                require(at > 0L && title.isNotBlank()) { "Pending alert entry is invalid" }
+                require(
+                    at > 0L &&
+                        title.isNotBlank() &&
+                        title.length <= MAX_TITLE_LENGTH &&
+                        detail.length <= MAX_DETAIL_LENGTH
+                ) { "Pending alert entry is invalid" }
                 add(PendingAlert(at, title, detail))
             }
         }
@@ -75,5 +86,7 @@ class PendingAlerts(context: Context) {
         val LOCK = Any()
         const val KEY = "queue"
         const val MAX = 50
+        const val MAX_TITLE_LENGTH = 160
+        const val MAX_DETAIL_LENGTH = 4096
     }
 }
