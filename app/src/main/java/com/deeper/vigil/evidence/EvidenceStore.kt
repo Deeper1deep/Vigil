@@ -8,6 +8,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
 import java.util.UUID
+import com.deeper.vigil.location.LocationHelper
 
 /**
  * Removes only expired decrypted delivery copies directly inside the app cache directory.
@@ -71,6 +72,7 @@ data class EvidenceRecord(
     val lastError: String,
     val deliveredTargets: Set<String> = emptySet(),
     val permanentlyFailedTargets: Set<String> = emptySet(),
+    val location: String = "",
 )
 
 internal fun hasUnresolvedDeliveryTarget(record: EvidenceRecord, targets: Set<String>): Boolean =
@@ -136,6 +138,8 @@ class EvidenceStore(context: Context) {
                 state = EvidenceDeliveryState.PENDING,
                 attempts = 0,
                 lastError = "",
+                location = runCatching { LocationHelper.lastKnown(appContext)?.let(LocationHelper::describe).orEmpty() }
+                    .getOrDefault("").take(MAX_LOCATION_LENGTH),
             )
             saveRecords(current + record)
             return record
@@ -358,6 +362,7 @@ class EvidenceStore(context: Context) {
                             state = state,
                             attempts = item.optInt("attempts"),
                             lastError = item.optString("lastError"),
+                            location = item.optString("location").take(MAX_LOCATION_LENGTH),
                             deliveredTargets = item.optJSONArray("deliveredTargets")?.let { targets ->
                                 buildSet {
                                     for (targetIndex in 0 until targets.length()) {
@@ -401,6 +406,7 @@ class EvidenceStore(context: Context) {
                     .put("state", record.state.name)
                     .put("attempts", record.attempts)
                     .put("lastError", record.lastError)
+                    .put("location", record.location.take(MAX_LOCATION_LENGTH))
                     .put("deliveredTargets", JSONArray().apply {
                         record.deliveredTargets.forEach(::put)
                     })
@@ -425,6 +431,7 @@ class EvidenceStore(context: Context) {
         private const val DIRECTORY_NAME = "vigil_evidence"
         private const val MAX_SOURCE_LENGTH = 64
         private const val MAX_ERROR_LENGTH = 240
+        private const val MAX_LOCATION_LENGTH = 512
         private const val ENCRYPTION_OVERHEAD_BYTES = 64L
     }
 }
