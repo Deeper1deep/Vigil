@@ -91,7 +91,6 @@ class EvidenceStore(context: Context) {
     private val directory = File(appContext.noBackupFilesDir, DIRECTORY_NAME)
     private val crypto = EvidenceCrypto(AndroidEvidenceKeyProvider)
 
-    @Synchronized
     @Throws(IOException::class)
     fun importFromUri(uri: Uri, eventId: String, source: String = "owner_selected"): EvidenceRecord {
         synchronized(INDEX_LOCK) {
@@ -162,7 +161,6 @@ class EvidenceStore(context: Context) {
      * Returns a short-lived decrypted copy for a single delivery attempt.
      * The caller must always invoke deleteDeliveryFile in a finally block.
      */
-    @Synchronized
     @Throws(IOException::class)
     fun fileFor(record: EvidenceRecord): File? {
         synchronized(INDEX_LOCK) {
