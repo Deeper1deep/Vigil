@@ -25,8 +25,11 @@ class TrustedContacts(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("vigil_trusted", Context.MODE_PRIVATE)
 
     var ownerTelegramId: String
-        get() = prefs.getString(KEY_OWNER, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_OWNER, value.trim()).apply()
+        get() = prefs.getString(KEY_OWNER, "").orEmpty().takeIf { it.isBlank() || TELEGRAM_TARGET_PATTERN.matches(it) }.orEmpty()
+        set(value) {
+            val clean = value.trim()
+            prefs.edit().putString(KEY_OWNER, if (clean.isBlank() || TELEGRAM_TARGET_PATTERN.matches(clean)) clean else "").apply()
+        }
 
     fun list(): List<TrustedContact> = synchronized(LOCK) {
         val raw = prefs.getString(KEY_LIST, "[]") ?: "[]"
