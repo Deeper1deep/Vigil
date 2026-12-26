@@ -150,11 +150,11 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = ownerTelegramId,
-                    onValueChange = { ownerTelegramId = it.filter { ch -> ch in '0'..'9' }.take(24) },
+                    onValueChange = { ownerTelegramId = it.filter { ch -> ch in '0'..'9' }.take(20) },
                     label = { Text("Telegram ID الخاص بي (أرقام فقط)") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    supportingText = { Text("لا يتم ربط أول شخص يرسل للبوت تلقائياً. أدخل رقم حسابك هنا أولاً.", color = VigilColors.TextTertiary) },
+                    supportingText = { Text("أدخل Chat ID الرقمي (حتى 20 رقمًا)، وليس @username. لا يتم ربط أول شخص يرسل للبوت تلقائيًا.", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
