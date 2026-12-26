@@ -27,7 +27,7 @@ so plainly where Android does not allow something.
 
 - It does not take pictures or record audio of whoever is holding the phone. That would mean
   recording people who do not know they are being recorded, and this project does not do that.
-- It cannot read WhatsApp messages, count wrong attempts on the system lock screen, survive a
+- It cannot read WhatsApp messages or detect biometric unlock failures (Android only exposes PIN/password/pattern failures to the configured device administrator), survive a
   factory reset from recovery, or hide its own notification completely. Those are Android limits,
   not missing features.
 - The location command reports the last position the phone recorded, with how old it is. It is not a
