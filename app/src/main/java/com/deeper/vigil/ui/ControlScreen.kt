@@ -1,5 +1,14 @@
 package com.deeper.vigil.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import com.deeper.vigil.evidence.EvidenceDeliveryScheduler
+import com.deeper.vigil.evidence.EvidenceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -94,6 +103,30 @@ fun ControlScreen() {
     }
     var showAdd by remember { mutableStateOf(false) }
     var backup by remember { mutableStateOf(settings.backupTarget) }
+    val evidenceStore = remember { EvidenceStore(context) }
+    val evidenceScope = rememberCoroutineScope()
+    var evidenceItems by remember { mutableStateOf(runCatching { evidenceStore.list() }.getOrDefault(emptyList())) }
+    var evidenceMessage by remember { mutableStateOf("") }
+    var evidenceError by remember { mutableStateOf("") }
+    val evidencePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            evidenceScope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    runCatching { evidenceStore.importFromUri(uri, "owner-${UUID.randomUUID()}", "owner_selected") }
+                }
+                imported.onSuccess {
+                    evidenceItems = withContext(Dispatchers.IO) { evidenceStore.list() }
+                    evidenceError = ""
+                    evidenceMessage = "تم حفظ الملف مشفرًا داخل التطبيق، واتضاف لطابور الإرسال."
+                    runCatching { EvidenceDeliveryScheduler.enqueueNow(context) }
+                        .onFailure { evidenceError = "الملف محفوظ، لكن تعذر جدولة الإرسال التلقائي." }
+                }.onFailure { error ->
+                    evidenceMessage = ""
+                    evidenceError = error.message?.take(180) ?: "تعذر استيراد الملف."
+                }
+            }
+        }
+    }
     var botState by remember { mutableStateOf(BotStatus.state(context)) }
     var botUsername by remember { mutableStateOf(settings.botUsername) }
     LaunchedEffect(Unit) {
@@ -209,6 +242,72 @@ fun ControlScreen() {
                     Icon(Icons.Filled.Add, contentDescription = null, tint = VigilColors.Primary, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("إضافة شخص", color = VigilColors.Primary, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("الأدلة المحفوظة", "${evidenceItems.size}/100")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "اختار صورة أو فيديو أو ملف صوتي من جهازك. الملف بيتشفّر محليًا قبل إضافته لطابور الإرسال إلى وجهاتك المضبوطة.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(
+                    text = "اختيار صورة أو فيديو أو صوت",
+                    onClick = { evidencePicker.launch(arrayOf("image/*", "video/*", "audio/*")) },
+                )
+                if (evidenceMessage.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(evidenceMessage, color = VigilColors.Ok, style = MaterialTheme.typography.bodySmall)
+                }
+                if (evidenceError.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(evidenceError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
+                }
+                if (evidenceItems.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    evidenceItems.take(5).forEach { item ->
+                        Divider()
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    when (item.mediaType) {
+                                        com.deeper.vigil.evidence.EvidenceMediaType.IMAGE_JPEG,
+                                        com.deeper.vigil.evidence.EvidenceMediaType.IMAGE_PNG,
+                                        com.deeper.vigil.evidence.EvidenceMediaType.IMAGE_WEBP -> "صورة"
+                                        com.deeper.vigil.evidence.EvidenceMediaType.VIDEO_MP4 -> "فيديو"
+                                        else -> "ملف صوتي"
+                                    },
+                                    color = VigilColors.Text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    when (item.state) {
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED -> "تم الإرسال"
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.FAILED_PERMANENT -> "تعذر الإرسال نهائيًا لإحدى الوجهات"
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.FAILED -> "فشل مؤقت — ستتم إعادة المحاولة"
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.PENDING -> "في انتظار الإرسال أو اكتمال الوجهات"
+                                    },
+                                    color = VigilColors.TextTertiary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            TextButton(onClick = {
+                                evidenceScope.launch {
+                                    val deleted = withContext(Dispatchers.IO) { runCatching { evidenceStore.delete(item.id) } }
+                                    deleted.onSuccess {
+                                        evidenceItems = withContext(Dispatchers.IO) { evidenceStore.list() }
+                                        evidenceError = ""
+                                    }.onFailure { evidenceError = "تعذر حذف ملف الدليل بأمان." }
+                                }
+                            }) { Text("حذف", color = VigilColors.Bad) }
+                        }
+                    }
                 }
             }
         }
