@@ -23,40 +23,33 @@ object AlertDispatcher {
     fun dispatch(context: Context, title: String, detail: String, actor: String = "التليفون") {
         val appContext = context.applicationContext
         val log = EventLog(appContext)
-        log.add(LogEntry(System.currentTimeMillis(), title, detail, actor))
-
-        if (!isOnline(appContext)) {
-            runCatching { PendingAlerts(appContext).add(title, detail) }
-                .onFailure {
-                    log.add(
-                        LogEntry(
-                            System.currentTimeMillis(),
-                            "تعذر حفظ التنبيه المعلق",
-                            "لم يتمكن Vigil من حفظ التنبيه محليًا؛ تحقق من مساحة التخزين.",
-                            actor,
-                        )
-                    )
-                }
-            return
+        // Persist before attempting network delivery. A process death must not lose an alert
+        // merely because the asynchronous sender had not started yet.
+        runCatching {
+            log.add(LogEntry(System.currentTimeMillis(), title, detail, actor))
         }
 
-        executor.execute {
-            val delivered = runCatching {
-                sendToConfiguredDestinations(appContext, title, detail)
-            }.getOrDefault(false)
-            if (!delivered) {
-                runCatching { PendingAlerts(appContext).add(title, detail) }
-                    .onFailure {
-                        log.add(
-                            LogEntry(
-                                System.currentTimeMillis(),
-                                "تعذر حفظ التنبيه المعلق",
-                                "فشل حفظ التنبيه بعد تعذر إرساله؛ تحقق من مساحة التخزين وسلامة قائمة التنبيهات.",
-                                actor,
-                            )
-                        )
-                    }
+        val queued = runCatching {
+            PendingAlerts(appContext).add(title, detail)
+            true
+        }.getOrElse {
+            runCatching {
+                log.add(
+                    LogEntry(
+                        System.currentTimeMillis(),
+                        "تعذر حفظ التنبيه المعلق",
+                        "لم يتمكن Vigil من حفظ التنبيه محليًا؛ تحقق من مساحة التخزين وسلامة قائمة التنبيهات.",
+                        actor,
+                    )
+                )
             }
+            false
+        }
+        if (!queued || !isOnline(appContext)) return
+
+        // The queue remains authoritative; a failed or interrupted flush leaves the item pending.
+        runCatching {
+            executor.execute { runCatching { flushQueue(appContext) } }
         }
     }
 
@@ -72,6 +65,7 @@ object AlertDispatcher {
      * destination accepts them; if the process dies before removal, a duplicate is possible but
      * the alert is not silently discarded.
      */
+    @Synchronized
     fun flushQueue(context: Context): Boolean {
         val appContext = context.applicationContext
         val pending = PendingAlerts(appContext)
