@@ -47,6 +47,34 @@ class PendingAlertsIntegrityTest {
     }
 
     @Test
+    fun fullQueueRejectsNewAlertWithoutDiscardingExistingAlerts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("vigil_pending", 0)
+        val previous = prefs.getString("queue", null)
+        val fullQueue = org.json.JSONArray().apply {
+            repeat(50) { index ->
+                put(org.json.JSONObject()
+                    .put("at", index + 1L)
+                    .put("title", "alert-$index")
+                    .put("detail", "detail-$index"))
+            }
+        }.toString()
+        try {
+            check(prefs.edit().putString("queue", fullQueue).commit())
+            val queue = PendingAlerts(context)
+            assertThrows(IllegalStateException::class.java) {
+                queue.add("new alert", "must not evict old alerts")
+            }
+            assertEquals(fullQueue, prefs.getString("queue", null))
+            assertEquals(50, queue.list().size)
+        } finally {
+            prefs.edit().apply {
+                if (previous == null) remove("queue") else putString("queue", previous)
+            }.commit()
+        }
+    }
+
+    @Test
     fun malformedQueueIsNotTreatedAsEmptyOrOverwritten() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("vigil_pending", 0)
