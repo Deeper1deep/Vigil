@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Durable queue for alerts that have not reached any configured destination.
+ * Durable queue for alerts that have not reached every currently configured destination.
  * Access is serialized across instances in this process to avoid lost updates.
  */
 data class PendingAlert(val at: Long, val title: String, val detail: String)
