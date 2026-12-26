@@ -28,7 +28,7 @@ class TrustedContacts(context: Context) {
         get() = prefs.getString(KEY_OWNER, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_OWNER, value.trim()).apply()
 
-    fun list(): List<TrustedContact> {
+    fun list(): List<TrustedContact> = synchronized(LOCK) {
         val raw = prefs.getString(KEY_LIST, "[]") ?: "[]"
         if (raw.length > MAX_SERIALIZED_CHARS) {
             throw IllegalStateException("Trusted contacts storage exceeds the supported size")
@@ -72,7 +72,7 @@ class TrustedContacts(context: Context) {
     }
 
     /** Adds a contact from a Telegram id or an email address. Returns null when it can't be used. */
-    fun add(raw: String, label: String): TrustedContact? {
+    fun add(raw: String, label: String): TrustedContact? = synchronized(LOCK) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
 
@@ -96,7 +96,7 @@ class TrustedContacts(context: Context) {
         return contact
     }
 
-    fun remove(value: String) {
+    fun remove(value: String) = synchronized(LOCK) {
         val clean = value.trim().lowercase()
         save(list().filterNot {
             it.value.lowercase() == clean || it.value.removePrefix("@").lowercase() == clean.removePrefix("@")
@@ -147,6 +147,7 @@ class TrustedContacts(context: Context) {
     }
 
     private companion object {
+        val LOCK = Any()
         const val KEY_OWNER = "owner_telegram_id"
         const val KEY_LIST = "trusted_contacts"
         const val MAX_CONTACTS = 100
