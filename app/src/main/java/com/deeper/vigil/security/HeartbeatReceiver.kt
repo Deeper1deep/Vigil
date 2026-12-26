@@ -41,7 +41,7 @@ class HeartbeatReceiver : BroadcastReceiver() {
         }
         if (VigilService.isRunning()) return
         settings.serviceRestarts = settings.serviceRestarts + 1
-        EventLog(context).add(
+        EventLog(context).tryAdd(
             LogEntry(
                 System.currentTimeMillis(),
                 "الخدمة كانت واقفة",
