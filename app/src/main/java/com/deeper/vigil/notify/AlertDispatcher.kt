@@ -13,7 +13,7 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Routes alerts to configured owner destinations and retains alerts until at least one
+ * Routes alerts to configured owner destinations and retains alerts until every configured
  * destination confirms acceptance. Queue flushing is synchronous on the caller's worker thread.
  */
 object AlertDispatcher {
@@ -61,9 +61,10 @@ object AlertDispatcher {
     }
 
     /**
-     * Retries a small batch synchronously. Items are removed only after at least one configured
-     * destination accepts them; if the process dies before removal, a duplicate is possible but
-     * the alert is not silently discarded.
+     * Retries a small batch synchronously. Items are removed only after every currently
+     * configured destination accepts them. If one destination fails, already successful
+     * destinations may receive a duplicate on retry, but no configured recipient is silently
+     * skipped. A process death before removal can also cause a duplicate.
      */
     @Synchronized
     fun flushQueue(context: Context): Boolean {
@@ -106,15 +107,16 @@ object AlertDispatcher {
             }
         }.distinct()
 
-        var deliveredAny = false
+        var hasConfiguredDestination = false
+        var allDestinationsDelivered = true
         val log = EventLog(context)
 
         if (emailRecipients.isNotEmpty() && smtpUser.isNotBlank() && smtpPassword.isNotBlank()) {
+            hasConfiguredDestination = true
             runCatching {
                 EmailSender.send(smtpUser, smtpPassword, emailRecipients, title, detail)
-            }.onSuccess {
-                deliveredAny = true
             }.onFailure {
+                allDestinationsDelivered = false
                 log.add(
                     LogEntry(
                         System.currentTimeMillis(),
@@ -126,12 +128,13 @@ object AlertDispatcher {
             }
         }
 
-        if (token.isNotBlank()) {
+        if (token.isNotBlank() && telegramTargets.isNotEmpty()) {
+            hasConfiguredDestination = true
             val text = "$title\n$detail"
             telegramTargets.forEach { chatId ->
                 runCatching { sendTelegram(token, chatId, text) }
-                    .onSuccess { deliveredAny = true }
                     .onFailure {
+                        allDestinationsDelivered = false
                         log.add(
                             LogEntry(
                                 System.currentTimeMillis(),
@@ -144,7 +147,7 @@ object AlertDispatcher {
             }
         }
 
-        return deliveredAny
+        return hasConfiguredDestination && allDestinationsDelivered
     }
 
     private fun sendTelegram(token: String, chatId: String, text: String) {
