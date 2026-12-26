@@ -37,7 +37,9 @@ import java.util.Locale
 @Composable
 fun LogScreen() {
     val context = LocalContext.current
-    val entries = EventLog(context).list()
+    val logRead = remember(context) { runCatching { EventLog(context).list() } }
+    val entries = logRead.getOrDefault(emptyList())
+    val logError = logRead.exceptionOrNull()?.message
     var evidenceBusy by remember { mutableStateOf(false) }
     var evidenceStatus by remember { mutableStateOf("") }
 
@@ -93,6 +95,20 @@ fun LogScreen() {
             StatusChip("${entries.size} حدث", VigilColors.TextSecondary, filled = false)
         }
         Spacer(Modifier.height(14.dp))
+        if (logError != null) {
+            VigilCard(Modifier.fillMaxWidth()) {
+                Column {
+                    Text("السجل غير متاح", color = VigilColors.Warn, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "تم اكتشاف مشكلة في بيانات السجل. حفاظًا على الأدلة، لم يتم اعتبار السجل فارغًا أو استبداله تلقائيًا. ${logError}",
+                        color = VigilColors.TextTertiary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
 
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
