@@ -73,11 +73,24 @@ class TrustedContacts(context: Context) {
 
     /** Adds a contact from a Telegram id or an email address. Returns null when it can't be used. */
     fun add(raw: String, label: String): TrustedContact? {
-        val trimmed = raw.trim().removePrefix("@")
+        val trimmed = raw.trim()
         if (trimmed.isEmpty()) return null
 
-        val channel = if (trimmed.contains('@')) ContactChannel.EMAIL else ContactChannel.TELEGRAM
-        val value = if (channel == ContactChannel.EMAIL) trimmed.lowercase() else trimmed
+        val channel = if (trimmed.contains('@') && !trimmed.startsWith("@")) {
+            ContactChannel.EMAIL
+        } else {
+            ContactChannel.TELEGRAM
+        }
+        val value = if (channel == ContactChannel.EMAIL) {
+            trimmed.lowercase()
+        } else if (trimmed.startsWith("@")) {
+            trimmed
+        } else {
+            trimmed
+        }
+        if (value.length > MAX_CONTACT_VALUE_LENGTH || label.trim().length > MAX_LABEL_LENGTH) return null
+        if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) return null
+        if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) return null
         if (channel == ContactChannel.TELEGRAM && value == ownerTelegramId) return null
 
         val contact = TrustedContact(value, label.trim().ifEmpty { value }, channel)
@@ -86,7 +99,10 @@ class TrustedContacts(context: Context) {
     }
 
     fun remove(value: String) {
-        save(list().filterNot { it.value == value.trim() })
+        val clean = value.trim().lowercase()
+        save(list().filterNot {
+            it.value.lowercase() == clean || it.value.removePrefix("@").lowercase() == clean.removePrefix("@")
+        })
     }
 
     fun isTrusted(senderId: String): Boolean {
