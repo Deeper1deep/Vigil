@@ -36,16 +36,27 @@ class PendingAlerts(context: Context) {
 
     fun clear() = synchronized(LOCK) { save(emptyList()) }
 
-    private fun readItems(): List<PendingAlert> {
-        val out = mutableListOf<PendingAlert>()
-        runCatching {
-            val array = JSONArray(prefs.getString(KEY, "[]").orEmpty())
+    private fun readItems(): List<PendingAlert> = try {
+        val array = JSONArray(prefs.getString(KEY, "[]").orEmpty())
+        require(array.length() <= MAX) { "Pending alert queue exceeds its limit" }
+        buildList {
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
-                out += PendingAlert(item.optLong("at"), item.optString("title"), item.optString("detail"))
+                require(item.has("at") && item.has("title") && item.has("detail")) {
+                    "Pending alert entry is missing required fields"
+                }
+                val at = item.optLong("at", -1L)
+                val title = item.optString("title")
+                val detail = item.optString("detail")
+                require(at > 0L && title.isNotBlank()) { "Pending alert entry is invalid" }
+                add(PendingAlert(at, title, detail))
             }
         }
-        return out
+    } catch (error: Exception) {
+        throw IllegalStateException(
+            "Pending alert queue is corrupted; refusing to overwrite queued alerts",
+            error,
+        )
     }
 
     private fun save(items: List<PendingAlert>) {
