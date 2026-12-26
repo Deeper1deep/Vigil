@@ -166,10 +166,16 @@ class VigilSettings(context: Context) {
         get() = prefs.getLong(KEY_WIPE_LOCKED, 0L)
         set(value) = prefs.edit().putLong(KEY_WIPE_LOCKED, value).apply()
 
-    /** Telegram update offset, persisted so commands are not replayed after a restart. */
+    /** Telegram update offset, persisted only after the update has been handled. */
     var telegramOffset: Long
         get() = prefs.getLong(KEY_TG_OFFSET, 0L)
         set(value) = prefs.edit().putLong(KEY_TG_OFFSET, value).apply()
+
+    /** Synchronously acknowledge a handled Telegram update; false means it must be retried. */
+    fun commitTelegramOffset(value: Long): Boolean {
+        if (value < 0L) return false
+        return prefs.edit().putLong(KEY_TG_OFFSET, value).commit()
+    }
 
     /**
      * A random word the owner has to include in every SMS command, so knowing the phone number
