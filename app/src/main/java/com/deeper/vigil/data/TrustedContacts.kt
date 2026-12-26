@@ -42,7 +42,7 @@ class TrustedContacts(context: Context) {
             throw IllegalStateException("Trusted contacts storage contains too many entries")
         }
 
-        return buildList {
+        buildList {
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i)
                     ?: throw IllegalStateException("Trusted contact entry $i is invalid")
@@ -74,7 +74,7 @@ class TrustedContacts(context: Context) {
     /** Adds a contact from a Telegram id or an email address. Returns null when it can't be used. */
     fun add(raw: String, label: String): TrustedContact? = synchronized(LOCK) {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
+        if (trimmed.isEmpty()) return@synchronized null
 
         val channel = if (trimmed.contains('@') && !trimmed.startsWith("@")) {
             ContactChannel.EMAIL
@@ -86,10 +86,10 @@ class TrustedContacts(context: Context) {
         } else {
             trimmed
         }
-        if (value.length > MAX_CONTACT_VALUE_LENGTH || label.trim().length > MAX_LABEL_LENGTH) return null
-        if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) return null
-        if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) return null
-        if (channel == ContactChannel.TELEGRAM && value == ownerTelegramId) return null
+        if (value.length > MAX_CONTACT_VALUE_LENGTH || label.trim().length > MAX_LABEL_LENGTH) return@synchronized null
+        if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) return@synchronized null
+        if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) return@synchronized null
+        if (channel == ContactChannel.TELEGRAM && value == ownerTelegramId) return@synchronized null
 
         val contact = TrustedContact(value, label.trim().ifEmpty { value }, channel)
         save(list().filterNot { it.value == value } + contact)
