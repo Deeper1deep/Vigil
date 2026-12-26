@@ -125,7 +125,7 @@ object EvidenceDelivery {
                 val allTargetsResolved = updated != null && targets.all {
                     it in updated.deliveredTargets || it in updated.permanentlyFailedTargets
                 }
-                if (allTargetsResolved && updated != null) {
+                if (allTargetsResolved) {
                     if (targets.any { it in updated.permanentlyFailedTargets }) {
                         val permanentError = updated.lastError.ifBlank {
                             "One or more destinations permanently rejected this evidence file"
