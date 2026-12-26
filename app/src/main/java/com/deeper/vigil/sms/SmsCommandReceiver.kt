@@ -40,7 +40,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
         val owner = settings.ownerPhone.filter { it.isDigit() }
         val log = EventLog(context)
         if (!settings.secureStorageAvailable) {
-            log.add(
+            log.tryAdd(
                 LogEntry(
                     System.currentTimeMillis(),
                     "أوامر الرسائل متوقفة",
@@ -52,7 +52,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
         }
         val secret = settings.smsSecret
         if (!settings.secureStorageAvailable || secret.isBlank() || secret == "غير متاح") {
-            log.add(
+            log.tryAdd(
                 LogEntry(
                     System.currentTimeMillis(),
                     "أوامر الرسائل متوقفة",
@@ -72,19 +72,19 @@ class SmsCommandReceiver : BroadcastReceiver() {
             val age = System.currentTimeMillis() - message.timestampMillis
             when {
                 owner.isEmpty() || !sameNumber(sender.filter { it.isDigit() }, owner) -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", "تم رفض أمر SMS من رقم غير موثوق؛ محتوى الرسالة لم يُسجل.", sender))
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", "تم رفض أمر SMS من رقم غير موثوق؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }
                 age < 0L || age > TEN_MINUTES -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", "تم رفض أمر SMS قديم أو بتاريخ غير صالح؛ محتوى الرسالة لم يُسجل.", sender))
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", "تم رفض أمر SMS قديم أو بتاريخ غير صالح؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }
                 !words[1].equals(secret, ignoreCase = true) -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", "تم رفض أمر SMS بسبب سر غير صحيح؛ محتوى الرسالة لم يُسجل.", sender))
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", "تم رفض أمر SMS بسبب سر غير صحيح؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }
                 words[2].equals("wipe", ignoreCase = true) -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "محاولة مسح برسالة", "المسح مش مسموح من SMS", sender))
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "محاولة مسح برسالة", "المسح مش مسموح من SMS", sender))
                     reply(context, message, "المسح مش بيتنفذ من رسالة. استخدم تليجرام.")
                     return@forEach
                 }
@@ -108,11 +108,11 @@ class SmsCommandReceiver : BroadcastReceiver() {
             }
             when (replayDecision) {
                 ReplayDecision.DUPLICATE -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر مكررة", "تم رفض إعادة تنفيذ نفس رسالة SMS.", sender))
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر مكررة", "تم رفض إعادة تنفيذ نفس رسالة SMS.", sender))
                     return@forEach
                 }
                 ReplayDecision.PERSISTENCE_FAILED -> {
-                    log.add(LogEntry(System.currentTimeMillis(), "تعذر حفظ حماية إعادة الرسائل", "تم رفض الأمر لأن سجل منع التكرار لم يُحفظ.", sender))
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "تعذر حفظ حماية إعادة الرسائل", "تم رفض الأمر لأن سجل منع التكرار لم يُحفظ.", sender))
                     return@forEach
                 }
                 ReplayDecision.ACCEPTED -> Unit
@@ -129,7 +129,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
         runCatching {
             SmsManager.getDefault().sendTextMessage(target, null, text, null, null)
         }.onFailure {
-            EventLog(context).add(
+            EventLog(context).tryAdd(
                 LogEntry(System.currentTimeMillis(), "الرد على الرسالة مابعتش", it.message.orEmpty(), target)
             )
         }
