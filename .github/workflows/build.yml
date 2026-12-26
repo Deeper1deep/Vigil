@@ -48,15 +48,7 @@ jobs:
           profile: pixel_2
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: |
-            set +e
-            gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace
-            test_status=$?
-            mkdir -p app/build/diagnostics
-            adb logcat -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true
-            adb shell dumpsys activity exit-info com.deeper.vigil > app/build/diagnostics/process-exit-info.txt 2>&1 || true
-            adb shell dumpsys dropbox --print > app/build/diagnostics/dropbox.txt 2>&1 || true
-            exit "$test_status"
+          script: bash -c 'gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace; test_status=$?; mkdir -p app/build/diagnostics; adb logcat -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true; adb shell dumpsys activity exit-info com.deeper.vigil > app/build/diagnostics/process-exit-info.txt 2>&1 || true; adb shell dumpsys dropbox --print > app/build/diagnostics/dropbox.txt 2>&1 || true; exit "$test_status"'
 
       - name: Upload Android instrumentation diagnostics
         if: always()
