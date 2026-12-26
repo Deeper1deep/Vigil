@@ -26,7 +26,7 @@ object AlertDispatcher {
         // Persist before attempting network delivery. A process death must not lose an alert
         // merely because the asynchronous sender had not started yet.
         runCatching {
-            log.add(LogEntry(System.currentTimeMillis(), title, detail, actor))
+            log.tryAdd(LogEntry(System.currentTimeMillis(), title, detail, actor))
         }
 
         val queued = runCatching {
@@ -34,7 +34,7 @@ object AlertDispatcher {
             true
         }.getOrElse {
             runCatching {
-                log.add(
+                log.tryAdd(
                     LogEntry(
                         System.currentTimeMillis(),
                         "تعذر حفظ التنبيه المعلق",
@@ -117,7 +117,7 @@ object AlertDispatcher {
                 EmailSender.send(smtpUser, smtpPassword, emailRecipients, title, detail)
             }.onFailure {
                 allDestinationsDelivered = false
-                log.add(
+                log.tryAdd(
                     LogEntry(
                         System.currentTimeMillis(),
                         "الإيميل مابعتش",
@@ -135,7 +135,7 @@ object AlertDispatcher {
                 runCatching { sendTelegram(token, chatId, text) }
                     .onFailure {
                         allDestinationsDelivered = false
-                        log.add(
+                        log.tryAdd(
                             LogEntry(
                                 System.currentTimeMillis(),
                                 "التنبيه مابعتش",
