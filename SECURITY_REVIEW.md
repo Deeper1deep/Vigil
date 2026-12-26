@@ -13,6 +13,8 @@ This document records verified code changes and remaining work. It is not a clai
 - Evidence multipart upload filenames are sanitized before being placed in HTTP headers.
 - Evidence content is encrypted before it is written to the private evidence directory. AES-GCM authentication rejects altered files and associated data prevents moving a valid ciphertext to another evidence record. Decrypted delivery copies are removed after each attempt. Android instrumentation tests now exercise real Android Keystore key creation/retrieval, non-exportability, encryption/decryption, and tamper rejection on an API 34 emulator.
 - Evidence index parsing now fails closed on malformed JSON or invalid record fields instead of silently returning an empty queue; this prevents a later write from overwriting metadata and orphaning otherwise recoverable encrypted evidence. Corrupt-index recovery and orphan-file reconciliation still require dedicated tests.
+- Evidence index parsing also rejects more than 100 records instead of allowing a later write to truncate metadata. Evidence deletion commits the index removal before deleting encrypted files, so a failed metadata commit does not destroy the file while leaving a stale record.
+- Pending alert storage fails closed on corrupt metadata, retains repeated identical events, removes only one matching event, rejects overflow instead of evicting older alerts, and validates title/detail sizes before persistence. Android instrumentation coverage now exercises these integrity cases.
 - Evidence delivery records success independently for each configured destination. A destination that has accepted a file is skipped on subsequent retries while transiently failed destinations are retried. Target-specific permanent failures are persisted separately. Oversized email attachments, invalid local email configuration, and explicit SMTP 5xx rejections are classified as permanent for that email target rather than retried forever; transient SMTP/network failures remain retryable. The evidence remains encrypted and retained, a user-visible event is logged, and newly configured destinations can still receive the same record. When all currently configured targets are resolved but at least one is permanently failed, the record enters `FAILED_PERMANENT` and is excluded from routine retry until a new unresolved destination is configured.
 - The internal dead-mode close broadcast is protected by a signature-level app permission and registered with AndroidX receiver flags; the protected system `ACTION_CLOSE_SYSTEM_DIALOGS` broadcast is not sent.
 - Remote ringing can be stopped with `/ring stop` or the lock-screen notification action; the same stop path restores the previous alarm volume and interruption filter.
@@ -38,7 +40,7 @@ This document records verified code changes and remaining work. It is not a clai
 
 ## Required validation before a production release
 
-1. Run unit tests, Android Keystore instrumentation tests on an API 34 emulator, and both APK build variants on the latest branch head.
+1. Run unit tests, all current Android instrumentation tests (including Android Keystore and queue/index integrity cases) on an API 34 emulator, and both APK build variants on the latest branch head.
 2. Test owner pairing with an unrelated Telegram account and verify it cannot claim or command the device.
 3. Test SMS invalid sender, wrong secret, future timestamp, expired message, and replay.
 4. Test Keystore unavailable/key invalidation and verify no secret is written to plaintext preferences.
