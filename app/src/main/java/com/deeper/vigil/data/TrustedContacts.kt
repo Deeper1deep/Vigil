@@ -29,22 +29,46 @@ class TrustedContacts(context: Context) {
         set(value) = prefs.edit().putString(KEY_OWNER, value.trim()).apply()
 
     fun list(): List<TrustedContact> {
-        val raw = prefs.getString(KEY_LIST, "[]").orEmpty()
-        val out = mutableListOf<TrustedContact>()
-        runCatching {
-            val array = JSONArray(raw)
+        val raw = prefs.getString(KEY_LIST, "[]") ?: "[]"
+        if (raw.length > MAX_SERIALIZED_CHARS) {
+            throw IllegalStateException("Trusted contacts storage exceeds the supported size")
+        }
+        val array = try {
+            JSONArray(raw)
+        } catch (error: Exception) {
+            throw IllegalStateException("Trusted contacts storage is corrupted", error)
+        }
+        if (array.length() > MAX_CONTACTS) {
+            throw IllegalStateException("Trusted contacts storage contains too many entries")
+        }
+
+        return buildList {
             for (i in 0 until array.length()) {
-                val item = array.getJSONObject(i)
+                val item = array.optJSONObject(i)
+                    ?: throw IllegalStateException("Trusted contact entry $i is invalid")
                 val value = item.optString("value").trim()
-                if (value.isEmpty()) continue
-                val channel = when (item.optString("channel")) {
-                    ContactChannel.EMAIL.name -> ContactChannel.EMAIL
-                    else -> ContactChannel.TELEGRAM
+                val label = item.optString("label").trim()
+                val channelName = item.optString("channel")
+                if (value.isEmpty() || value.length > MAX_CONTACT_VALUE_LENGTH) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid value")
                 }
-                out += TrustedContact(value, item.optString("label").ifEmpty { value }, channel)
+                if (label.length > MAX_LABEL_LENGTH) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid label")
+                }
+                val channel = try {
+                    ContactChannel.valueOf(channelName)
+                } catch (error: Exception) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid channel", error)
+                }
+                if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid email")
+                }
+                if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid Telegram target")
+                }
+                add(TrustedContact(value, label.ifEmpty { value }, channel))
             }
         }
-        return out
     }
 
     /** Adds a contact from a Telegram id or an email address. Returns null when it can't be used. */
@@ -85,6 +109,15 @@ class TrustedContacts(context: Context) {
     fun telegramIds(): List<String> = list().filter { it.channel == ContactChannel.TELEGRAM }.map { it.value }
 
     private fun save(items: List<TrustedContact>) {
+        require(items.size <= MAX_CONTACTS) { "Too many trusted contacts" }
+        require(items.all {
+            it.value.isNotBlank() &&
+                it.value.length <= MAX_CONTACT_VALUE_LENGTH &&
+                it.label.length <= MAX_LABEL_LENGTH &&
+                (it.channel != ContactChannel.EMAIL || EMAIL_PATTERN.matches(it.value)) &&
+                (it.channel != ContactChannel.TELEGRAM || TELEGRAM_TARGET_PATTERN.matches(it.value))
+        }) { "Invalid trusted contact" }
+
         val array = JSONArray()
         items.forEach {
             array.put(
@@ -94,11 +127,19 @@ class TrustedContacts(context: Context) {
                     .put("channel", it.channel.name)
             )
         }
-        prefs.edit().putString(KEY_LIST, array.toString()).apply()
+        check(prefs.edit().putString(KEY_LIST, array.toString()).commit()) {
+            "Could not persist trusted contacts"
+        }
     }
 
     private companion object {
         const val KEY_OWNER = "owner_telegram_id"
         const val KEY_LIST = "trusted_contacts"
+        const val MAX_CONTACTS = 100
+        const val MAX_CONTACT_VALUE_LENGTH = 254
+        const val MAX_LABEL_LENGTH = 100
+        const val MAX_SERIALIZED_CHARS = 64 * 1024
+        val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
+        val TELEGRAM_TARGET_PATTERN = Regex("^(?:[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$")
     }
 }
