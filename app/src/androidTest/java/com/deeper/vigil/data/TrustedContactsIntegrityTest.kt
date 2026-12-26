@@ -8,6 +8,10 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 @RunWith(AndroidJUnit4::class)
 class TrustedContactsIntegrityTest {
@@ -79,4 +83,49 @@ class TrustedContactsIntegrityTest {
             }.commit()
         }
     }
+    @Test
+    fun concurrentUpdatesFromSeparateInstancesDoNotLoseContacts() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("vigil_trusted", 0)
+        val previous = prefs.getString("trusted_contacts", null)
+        try {
+            assertTrue(prefs.edit().putString("trusted_contacts", "[]").commit())
+            val first = TrustedContacts(context)
+            val second = TrustedContacts(context)
+            val start = CountDownLatch(1)
+            val done = CountDownLatch(2)
+            val errors = Collections.synchronizedList(mutableListOf<Throwable>())
+
+            thread {
+                try {
+                    start.await()
+                    first.add("123456789", "First")
+                } catch (error: Throwable) {
+                    errors.add(error)
+                } finally {
+                    done.countDown()
+                }
+            }
+            thread {
+                try {
+                    start.await()
+                    second.add("987654321", "Second")
+                } catch (error: Throwable) {
+                    errors.add(error)
+                } finally {
+                    done.countDown()
+                }
+            }
+
+            start.countDown()
+            assertTrue("Concurrent contact updates timed out", done.await(5, TimeUnit.SECONDS))
+            assertTrue("Concurrent contact update failed: $errors", errors.isEmpty())
+            assertEquals(setOf("123456789", "987654321"), TrustedContacts(context).telegramIds().toSet())
+        } finally {
+            prefs.edit().apply {
+                if (previous == null) remove("trusted_contacts") else putString("trusted_contacts", previous)
+            }.commit()
+        }
+    }
+
 }
