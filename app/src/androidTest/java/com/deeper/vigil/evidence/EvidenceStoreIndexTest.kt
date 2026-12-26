@@ -11,6 +11,30 @@ import java.util.UUID
 
 class EvidenceStoreIndexTest {
     @Test
+    fun oversizedIndexIsRejectedWithoutBeingRewritten() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("vigil_evidence_index", 0)
+        val previousValue = preferences.getString("records", null)
+        val oversized = org.json.JSONArray().apply {
+            repeat(EvidenceStore.MAX_ITEMS + 1) { put(org.json.JSONObject()) }
+        }.toString()
+        try {
+            assertTrue(preferences.edit().putString("records", oversized).commit())
+            assertThrows(IOException::class.java) {
+                EvidenceStore(context).list()
+            }
+            assertTrue("Oversized metadata must remain untouched",
+                preferences.getString("records", null) == oversized)
+        } finally {
+            if (previousValue == null) {
+                preferences.edit().remove("records").commit()
+            } else {
+                preferences.edit().putString("records", previousValue).commit()
+            }
+        }
+    }
+
+    @Test
     fun malformedIndexFailsClosedAndLeavesEvidenceFilesUntouched() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("vigil_evidence_index", 0)
