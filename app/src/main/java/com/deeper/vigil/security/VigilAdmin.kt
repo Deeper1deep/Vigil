@@ -18,7 +18,7 @@ class VigilAdmin : DeviceAdminReceiver() {
 
     override fun onPasswordFailed(context: Context, intent: Intent) {
         val count = tracker(context).recordFailure()
-        EventLog(context).add(
+        EventLog(context).tryAdd(
             LogEntry(
                 at = System.currentTimeMillis(),
                 title = "محاولة فتح قفل Android فاشلة",
