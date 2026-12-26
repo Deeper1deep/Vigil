@@ -46,6 +46,16 @@ object AlertDispatcher {
             }.getOrDefault(false)
             if (!delivered) {
                 runCatching { PendingAlerts(appContext).add(title, detail) }
+                    .onFailure {
+                        log.add(
+                            LogEntry(
+                                System.currentTimeMillis(),
+                                "تعذر حفظ التنبيه المعلق",
+                                "فشل حفظ التنبيه بعد تعذر إرساله؛ تحقق من مساحة التخزين وسلامة قائمة التنبيهات.",
+                                actor,
+                            )
+                        )
+                    }
             }
         }
     }
