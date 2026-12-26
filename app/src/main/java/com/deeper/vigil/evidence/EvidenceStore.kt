@@ -292,11 +292,13 @@ class EvidenceStore(context: Context) {
         val records = readRecords()
         val record = records.firstOrNull { it.id == id } ?: return false
         val storedName = File(record.fileName).name
+        // Persist the removal first. If metadata commit fails, the encrypted evidence file
+        // remains intact and the record can still be recovered.
+        saveRecords(records.filterNot { it.id == id })
         if (storedName == record.fileName) {
             File(directory, storedName).delete()
             if (storedName.endsWith(".enc")) File(directory, storedName.removeSuffix(".enc")).delete()
         }
-        saveRecords(records.filterNot { it.id == id })
         return true
     }
 
@@ -320,6 +322,9 @@ class EvidenceStore(context: Context) {
         val raw = prefs.getString(KEY_RECORDS, "[]").orEmpty()
         return try {
             val array = JSONArray(raw)
+            if (array.length() > MAX_ITEMS) {
+                throw IOException("Evidence index exceeds its record limit")
+            }
             buildList {
                 for (index in 0 until array.length()) {
                     val item = array.getJSONObject(index)
