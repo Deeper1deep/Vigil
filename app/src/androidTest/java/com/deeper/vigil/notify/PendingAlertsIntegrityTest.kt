@@ -11,6 +11,24 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 class PendingAlertsIntegrityTest {
 
     @Test
+    fun repeatedIdenticalAlertsAreRetainedAsSeparateEvents() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("vigil_pending", 0)
+        val previous = prefs.getString("queue", null)
+        try {
+            check(prefs.edit().putString("queue", "[]").commit())
+            val queue = PendingAlerts(context)
+            queue.add("wrong unlock", "two failed attempts")
+            queue.add("wrong unlock", "two failed attempts")
+            assertEquals(2, queue.list().size)
+        } finally {
+            prefs.edit().apply {
+                if (previous == null) remove("queue") else putString("queue", previous)
+            }.commit()
+        }
+    }
+
+    @Test
     fun malformedQueueIsNotTreatedAsEmptyOrOverwritten() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("vigil_pending", 0)
