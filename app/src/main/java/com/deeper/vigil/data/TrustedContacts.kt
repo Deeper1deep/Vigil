@@ -83,8 +83,6 @@ class TrustedContacts(context: Context) {
         }
         val value = if (channel == ContactChannel.EMAIL) {
             trimmed.lowercase()
-        } else if (trimmed.startsWith("@")) {
-            trimmed
         } else {
             trimmed
         }
@@ -156,6 +154,7 @@ class TrustedContacts(context: Context) {
         const val MAX_LABEL_LENGTH = 100
         const val MAX_SERIALIZED_CHARS = 64 * 1024
         val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
-        val TELEGRAM_TARGET_PATTERN = Regex("^(?:[0-9]{1,20}|@[A-Za-z0-9_]{5,32})$")
+        // Telegram Bot API accepts private-user chat IDs, not private-user @usernames, as chat_id.
+        val TELEGRAM_TARGET_PATTERN = Regex("^[0-9]{1,20}$")
     }
 }
