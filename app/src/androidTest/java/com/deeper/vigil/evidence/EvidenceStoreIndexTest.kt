@@ -35,6 +35,39 @@ class EvidenceStoreIndexTest {
     }
 
     @Test
+    fun legacyIndexWithoutLocationRemainsReadable() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("vigil_evidence_index", 0)
+        val previousValue = preferences.getString("records", null)
+        val id = UUID.randomUUID().toString()
+        val legacyRecord = org.json.JSONArray().put(
+            org.json.JSONObject()
+                .put("id", id)
+                .put("eventId", "legacy-event")
+                .put("createdAt", 1_700_000_000_000L)
+                .put("mediaType", EvidenceMediaType.IMAGE_JPEG.name)
+                .put("fileName", "$id.jpg.enc")
+                .put("sizeBytes", 12L)
+                .put("source", "legacy")
+                .put("state", EvidenceDeliveryState.PENDING.name)
+                .put("attempts", 0)
+                .put("lastError", "")
+        ).toString()
+        try {
+            assertTrue(preferences.edit().putString("records", legacyRecord).commit())
+            val record = EvidenceStore(context).list().single()
+            assertTrue(record.location.isEmpty())
+            assertTrue(record.eventId == "legacy-event")
+        } finally {
+            if (previousValue == null) {
+                preferences.edit().remove("records").commit()
+            } else {
+                preferences.edit().putString("records", previousValue).commit()
+            }
+        }
+    }
+
+    @Test
     fun malformedIndexFailsClosedAndLeavesEvidenceFilesUntouched() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = context.getSharedPreferences("vigil_evidence_index", 0)
