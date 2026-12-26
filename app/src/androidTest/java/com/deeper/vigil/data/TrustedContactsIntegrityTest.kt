@@ -128,4 +128,25 @@ class TrustedContactsIntegrityTest {
         }
     }
 
+    @Test
+    fun ownerTelegramIdAcceptsOnlyNumericPrivateChatIds() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("vigil_trusted", 0)
+        val previous = prefs.getString("owner_telegram_id", null)
+        try {
+            val contacts = TrustedContacts(context)
+            contacts.ownerTelegramId = "123456789"
+            assertEquals("123456789", contacts.ownerTelegramId)
+
+            contacts.ownerTelegramId = "@owner"
+            assertEquals("", contacts.ownerTelegramId)
+            contacts.ownerTelegramId = "123456789012345678901"
+            assertEquals("", contacts.ownerTelegramId)
+        } finally {
+            prefs.edit().apply {
+                if (previous == null) remove("owner_telegram_id") else putString("owner_telegram_id", previous)
+            }.commit()
+        }
+    }
+
 }
