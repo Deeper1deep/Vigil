@@ -9,6 +9,7 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.util.UUID
 import com.deeper.vigil.location.LocationHelper
+import com.deeper.vigil.data.SecureStore
 
 /**
  * Removes only expired decrypted delivery copies directly inside the app cache directory.
@@ -90,6 +91,7 @@ internal fun hasUnresolvedDeliveryTarget(record: EvidenceRecord, targets: Set<St
 class EvidenceStore(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val secureStore = SecureStore(appContext)
     private val directory = File(appContext.noBackupFilesDir, DIRECTORY_NAME)
     private val crypto = EvidenceCrypto(AndroidEvidenceKeyProvider)
 
@@ -138,11 +140,16 @@ class EvidenceStore(context: Context) {
                 state = EvidenceDeliveryState.PENDING,
                 attempts = 0,
                 lastError = "",
-                location = runCatching { LocationHelper.lastKnown(appContext)?.let(LocationHelper::describe).orEmpty() }
-                    .getOrDefault("").take(MAX_LOCATION_LENGTH),
+                location = "",
             )
             saveRecords(current + record)
-            return record
+            val location = runCatching {
+                LocationHelper.lastKnown(appContext)?.let(LocationHelper::describe).orEmpty()
+            }.getOrDefault("").take(MAX_LOCATION_LENGTH)
+            if (location.isNotBlank()) {
+                runCatching { secureStore.put(locationKey(id), location) }
+            }
+            return record.copy(location = location)
         } catch (error: Exception) {
             temporary.delete()
             destination.delete()
@@ -152,12 +159,15 @@ class EvidenceStore(context: Context) {
     }
 
     fun list(): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
-        readRecords().sortedByDescending { it.createdAt }
+        readRecords()
+            .map { it.copy(location = secureStore.get(locationKey(it.id)).take(MAX_LOCATION_LENGTH)) }
+            .sortedByDescending { it.createdAt }
     }
 
     fun pending(targets: Set<String>): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
         readRecords()
             .filter { record -> hasUnresolvedDeliveryTarget(record, targets) }
+            .map { it.copy(location = secureStore.get(locationKey(it.id)).take(MAX_LOCATION_LENGTH)) }
             .sortedBy { it.createdAt }
     }
 
@@ -299,6 +309,7 @@ class EvidenceStore(context: Context) {
         // Persist the removal first. If metadata commit fails, the encrypted evidence file
         // remains intact and the record can still be recovered.
         saveRecords(records.filterNot { it.id == id })
+        runCatching { secureStore.remove(locationKey(id)) }
         if (storedName == record.fileName) {
             File(directory, storedName).delete()
             if (storedName.endsWith(".enc")) File(directory, storedName.removeSuffix(".enc")).delete()
@@ -362,7 +373,6 @@ class EvidenceStore(context: Context) {
                             state = state,
                             attempts = item.optInt("attempts"),
                             lastError = item.optString("lastError"),
-                            location = item.optString("location").take(MAX_LOCATION_LENGTH),
                             deliveredTargets = item.optJSONArray("deliveredTargets")?.let { targets ->
                                 buildSet {
                                     for (targetIndex in 0 until targets.length()) {
@@ -406,7 +416,6 @@ class EvidenceStore(context: Context) {
                     .put("state", record.state.name)
                     .put("attempts", record.attempts)
                     .put("lastError", record.lastError)
-                    .put("location", record.location.take(MAX_LOCATION_LENGTH))
                     .put("deliveredTargets", JSONArray().apply {
                         record.deliveredTargets.forEach(::put)
                     })
@@ -432,6 +441,8 @@ class EvidenceStore(context: Context) {
         private const val MAX_SOURCE_LENGTH = 64
         private const val MAX_ERROR_LENGTH = 240
         private const val MAX_LOCATION_LENGTH = 512
+        private const val LOCATION_KEY_PREFIX = "evidence_location_"
+        private fun locationKey(id: String) = LOCATION_KEY_PREFIX + id
         private const val ENCRYPTION_OVERHEAD_BYTES = 64L
     }
 }
