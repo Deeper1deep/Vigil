@@ -54,7 +54,7 @@ class TrustedContactsIntegrityTest {
     }
 
     @Test
-    fun telegramUsernameIsPreservedAndEmailIsNormalized() {
+    fun telegramRecipientsRequireNumericChatIdsAndEmailIsNormalized() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("vigil_trusted", 0)
         val previous = prefs.getString("trusted_contacts", null)
@@ -63,13 +63,14 @@ class TrustedContactsIntegrityTest {
             assertTrue(prefs.edit().putString("trusted_contacts", "[]").putString("owner_telegram_id", "987654321").commit())
             val contacts = TrustedContacts(context)
 
-            assertEquals("@trusted_user", contacts.add("@trusted_user", "Trusted")?.value)
+            assertNull(contacts.add("@trusted_user", "Trusted"))
+            assertEquals("123456789", contacts.add("123456789", "Trusted")?.value)
             assertEquals("friend@example.com", contacts.add("Friend@Example.com", "Friend")?.value)
             assertNull(contacts.add("not-an-email@", "Invalid"))
 
-            assertEquals(listOf("@trusted_user"), contacts.telegramIds())
+            assertEquals(listOf("123456789"), contacts.telegramIds())
             assertEquals(listOf("friend@example.com"), contacts.emails())
-            contacts.remove("trusted_user")
+            contacts.remove("123456789")
             assertTrue(contacts.telegramIds().isEmpty())
         } finally {
             prefs.edit().apply {
