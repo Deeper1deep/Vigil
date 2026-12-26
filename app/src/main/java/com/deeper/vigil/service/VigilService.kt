@@ -82,7 +82,7 @@ class VigilService : Service() {
         startTicker()
         Thread { runCatching { com.deeper.vigil.net.BotStatus.check(this) } }.apply { isDaemon = true }.start()
         if (!com.deeper.vigil.security.hasSms(this)) {
-            EventLog(this).add(
+            EventLog(this).tryAdd(
                 LogEntry(
                     System.currentTimeMillis(),
                     "أوامر الرسائل مش شغالة",
