@@ -16,8 +16,11 @@ class PendingAlerts(context: Context) {
 
     fun add(title: String, detail: String) = synchronized(LOCK) {
         val items = readItems().toMutableList()
+        check(items.size < MAX) {
+            "Pending alert queue is full; refusing to discard older alerts"
+        }
         items.add(PendingAlert(System.currentTimeMillis(), title, detail))
-        save(items.takeLast(MAX))
+        save(items)
     }
 
     fun list(): List<PendingAlert> = synchronized(LOCK) { readItems() }
