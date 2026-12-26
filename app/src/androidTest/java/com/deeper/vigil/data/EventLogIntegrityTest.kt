@@ -68,4 +68,24 @@ class EventLogIntegrityTest {
             }.commit()
         }
     }
+    @Test
+    fun bestEffortLoggingReportsFailureWithoutOverwritingCorruptedEvidence() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("vigil_log", 0)
+        val previous = prefs.getString("entries", null)
+        val corrupted = "[{broken"
+        try {
+            assertTrue(prefs.edit().putString("entries", corrupted).commit())
+            val log = EventLog(context)
+
+            assertEquals(false, log.tryAdd(LogEntry(System.currentTimeMillis(), "Security event", "detail", "test")))
+            assertEquals(corrupted, prefs.getString("entries", null))
+            assertThrows(IllegalStateException::class.java) { log.list() }
+        } finally {
+            prefs.edit().apply {
+                if (previous == null) remove("entries") else putString("entries", previous)
+            }.commit()
+        }
+    }
+
 }
