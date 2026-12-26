@@ -87,7 +87,11 @@ class EventLog(context: Context) {
                     .put("actor", it.actor)
             )
         }
-        check(prefs.edit().putString(KEY_LOG, array.toString()).commit()) {
+        val serialized = array.toString()
+        check(serialized.length <= MAX_SERIALIZED_CHARS) {
+            "Event log would exceed the supported storage size"
+        }
+        check(prefs.edit().putString(KEY_LOG, serialized).commit()) {
             "Could not persist event log"
         }
     }
