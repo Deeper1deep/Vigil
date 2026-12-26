@@ -101,7 +101,7 @@ object EvidenceDelivery {
                             appPassword = settings.smtpPassword,
                             recipients = emailRecipients,
                             subject = "Vigil evidence — ${record.eventId}",
-                            body = "Vigil evidence file\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}",
+                            body = "Vigil evidence file\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}\nLast known location: ${record.location.ifBlank { "Unavailable" }}",
                             attachment = EmailAttachment(
                                 file = file,
                                 mimeType = record.mediaType.mimeType,
@@ -185,7 +185,7 @@ object EvidenceDelivery {
                 field("chat_id", chatId)
                 field(
                     "caption",
-                    "Vigil evidence\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}",
+                    "Vigil evidence\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}\nLast known location: ${record.location.ifBlank { "Unavailable" }}",
                 )
                 output.write("--$boundary\r\n".toByteArray())
                 val uploadFileName = "${record.id}.${record.mediaType.extension}"
