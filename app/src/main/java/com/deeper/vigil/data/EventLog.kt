@@ -22,6 +22,9 @@ class EventLog(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("vigil_log", Context.MODE_PRIVATE)
 
+    /** Best-effort logging for security callbacks: corruption must not block protection actions. */
+    fun tryAdd(entry: LogEntry): Boolean = runCatching { add(entry) }.isSuccess
+
     fun add(entry: LogEntry) = synchronized(LOCK) {
         validate(entry)
         val items = list().toMutableList()
