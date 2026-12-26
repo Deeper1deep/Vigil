@@ -6,11 +6,14 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// The release key is never stored in this repository. CI passes it as three secrets;
-// when they are absent the release build falls back to the debug key so the branch still builds.
-val keystoreBase64 = System.getenv("VIGIL_KEYSTORE_B64").orEmpty()
+// Release signing material is supplied only by CI/local environment, never committed.
+val keystoreBase64 = System.getenv("VIGIL_KEYSTORE_B64").orEmpty().filterNot { it.isWhitespace() }
 val keystorePassword = System.getenv("VIGIL_KEYSTORE_PASSWORD").orEmpty()
 val keystoreAlias = System.getenv("VIGIL_KEY_ALIAS").orEmpty().ifEmpty { "vigil" }
+val releaseSigningConfigured = keystoreBase64.isNotBlank() && keystorePassword.isNotBlank()
+if (keystoreBase64.isNotBlank() != keystorePassword.isNotBlank()) {
+    throw GradleException("Release signing is partially configured. Provide both keystore and password, or neither.")
+}
 val releaseKeystoreFile = layout.buildDirectory.file("vigil-release.jks").get().asFile
 if (keystoreBase64.isNotEmpty()) {
     releaseKeystoreFile.parentFile?.mkdirs()
@@ -27,7 +30,7 @@ android {
         targetSdk = 34
         versionCode = 4
         versionName = "1.0.3"
-        manifestPlaceholders["devLauncher"] = "false"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -44,18 +47,18 @@ android {
     buildTypes {
         debug {
             // Debug builds keep a launcher icon so the app can be opened while building it.
-            manifestPlaceholders["devLauncher"] = "true"
         }
         release {
-            signingConfig = if (keystoreBase64.isNotEmpty()) {
+            // Never sign a release variant with the debug key. Without release secrets the APK
+            // is intentionally unsigned and cannot be mistaken for a production-ready artifact.
+            signingConfig = if (releaseSigningConfigured) {
                 signingConfigs.getByName("release")
             } else {
-                signingConfigs.getByName("debug")
+                null
             }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            manifestPlaceholders["devLauncher"] = "false"
         }
     }
 
@@ -86,8 +89,12 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
-    implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("androidx.security:security-crypto:1.1.0")
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

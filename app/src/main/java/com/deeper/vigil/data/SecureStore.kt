@@ -6,21 +6,24 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /**
- * Preferences backed by the Android Keystore, for the things that must not sit in plain text:
- * the bot token, the alert email, and the lock code hash.
+ * Keystore-backed storage for credentials and authentication material.
  *
- * If the keystore cannot be used the store falls back to plain preferences and says so, so the
- * app can warn instead of pretending the secrets are protected.
+ * Fail closed: if encryption is unavailable or becomes unreadable, secrets are neither read
+ * from nor written to a plaintext fallback. Legacy fallback preferences are removed.
  */
 class SecureStore(context: Context) {
 
     private val appContext = context.applicationContext
+    private val securePreferences: SharedPreferences?
 
-    val prefs: SharedPreferences
+    @Volatile
+    private var usable = false
+
     val encrypted: Boolean
+        get() = usable
 
     init {
-        val secure = runCatching {
+        securePreferences = runCatching {
             val masterKey = MasterKey.Builder(appContext)
                 .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                 .build()
@@ -32,15 +35,36 @@ class SecureStore(context: Context) {
                 EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
             )
         }.getOrNull()
+        usable = securePreferences != null
 
-        encrypted = secure != null
-        prefs = secure ?: appContext.getSharedPreferences(FILE_FALLBACK, Context.MODE_PRIVATE)
+        // This file was used by an older insecure fallback. Never read or retain it.
+        runCatching { appContext.deleteSharedPreferences(FILE_FALLBACK) }
     }
 
-    fun get(key: String): String = prefs.getString(key, "").orEmpty()
+    fun get(key: String): String {
+        val preferences = securePreferences ?: return ""
+        if (!usable) return ""
+        return try {
+            preferences.getString(key, "").orEmpty()
+        } catch (_: Exception) {
+            usable = false
+            ""
+        }
+    }
 
     fun put(key: String, value: String) {
-        prefs.edit().putString(key, value).apply()
+        val preferences = securePreferences
+        check(usable && preferences != null) {
+            "Secure storage is unavailable; refusing to persist secrets in plaintext"
+        }
+        try {
+            check(preferences.edit().putString(key, value).commit()) {
+                "Unable to persist encrypted secret"
+            }
+        } catch (error: Exception) {
+            usable = false
+            throw IllegalStateException("Secure storage failed; secret was not saved", error)
+        }
     }
 
     private companion object {

@@ -7,11 +7,16 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -21,6 +26,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -54,11 +60,16 @@ class MainActivity : ComponentActivity() {
             VigilTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                     val settings = remember { VigilSettings(this) }
+                    // Read the protected hash before checking availability: a decryption failure
+                    // during this read must flip the store to unavailable before UI routing.
+                    val hasLockCode = settings.hasLockCode
                     var unlocked by remember { mutableStateOf(AppSession.unlocked) }
                     // The dial code only finds the app. Getting in still needs the owner's code,
                     // otherwise anyone holding the phone could change the PIN, the bot token and
                     // the trusted contacts.
-                    if (settings.hasLockCode && !unlocked) {
+                    if (!settings.secureStorageAvailable) {
+                        SecureStorageUnavailableScreen()
+                    } else if (hasLockCode && !unlocked) {
                         LockScreen(
                             onUnlocked = { breakIn ->
                                 AppSession.unlocked = true
@@ -90,6 +101,35 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+
+@Composable
+private fun SecureStorageUnavailableScreen() {
+    Surface(Modifier.fillMaxSize(), color = VigilColors.Bg) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        ) {
+            Text(
+                "التخزين الآمن غير متاح",
+                color = VigilColors.Bad,
+                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Vigil قفل الوصول احترازيًا لأن Android Keystore لم يفتح بيانات الحماية. لن يتم تجاوز كود القفل أو حفظ كلمات المرور من غير تشفير.",
+                color = VigilColors.Text,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyLarge,
+            )
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "أعد تشغيل الهاتف وحاول مرة أخرى. لو استمرت المشكلة، قد تحتاج إعادة تهيئة التطبيق من الجهاز نفسه؛ إعادة التهيئة قد تمسح الإعدادات والأدلة المحلية.",
+                color = VigilColors.TextSecondary,
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            )
+        }
+    }
+}
+
 /** Whether the owner has already unlocked this run of the app. Cleared when the process dies. */
 object AppSession {
     @Volatile
@@ -101,7 +141,7 @@ private fun VigilApp() {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf(PermissionSnapshot.read(context)) }
     var showOnboarding by rememberSaveable { mutableStateOf(!snapshot.complete) }
-    var tab by rememberSaveable { mutableStateOf(0) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -115,6 +155,7 @@ private fun VigilApp() {
     }
 
     LaunchedEffect(Unit) {
+        com.deeper.vigil.evidence.EvidenceDeliveryScheduler.ensureScheduled(context)
         if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
     }
 

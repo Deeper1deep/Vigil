@@ -6,9 +6,15 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: vigil-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      ANDROID_I_WANT_MY_TCG: 'yes'
     steps:
       - uses: actions/checkout@v4
 
@@ -26,6 +32,45 @@ jobs:
       - name: Unit tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Android lint
+        run: gradle :app:lintDebug --no-daemon --stacktrace
+
+      - name: Upload Android lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vigil-lint-report
+          path: app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+          if-no-files-found: warn
+
+      - name: Android Keystore instrumentation tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          force-avd-creation: true
+          emulator-boot-timeout: 900
+          cores: 2
+          ram-size: 4096M
+          heap-size: 512M
+          disable-animations: true
+          disable-spellchecker: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -wipe-data
+          script: bash -c 'gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace; test_status=$?; mkdir -p app/build/diagnostics; adb logcat -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true; adb shell dumpsys activity exit-info com.deeper.vigil > app/build/diagnostics/process-exit-info.txt 2>&1 || true; adb shell dumpsys dropbox --print > app/build/diagnostics/dropbox.txt 2>&1 || true; exit "$test_status"'
+
+      - name: Upload Android instrumentation diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: vigil-instrumentation-diagnostics
+          path: |
+            app/build/reports/androidTests/connected/debug/**
+            app/build/outputs/androidTest-results/connected/**
+            app/build/diagnostics/**
+          if-no-files-found: warn
+
       - name: Build debug APK
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
@@ -36,10 +81,23 @@ jobs:
           VIGIL_KEYSTORE_PASSWORD: ${{ secrets.VIGIL_KEYSTORE_PASSWORD }}
           VIGIL_KEY_ALIAS: ${{ secrets.VIGIL_KEY_ALIAS }}
 
+      - name: Label release artifact
+        id: release_mode
+        shell: bash
+        run: |
+          if [[ -n "$VIGIL_KEYSTORE_B64" && -n "$VIGIL_KEYSTORE_PASSWORD" ]]; then
+            echo "artifact_name=vigil-release-signed" >> "$GITHUB_OUTPUT"
+          else
+            echo "artifact_name=vigil-release-unsigned" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          VIGIL_KEYSTORE_B64: ${{ secrets.VIGIL_KEYSTORE_B64 }}
+          VIGIL_KEYSTORE_PASSWORD: ${{ secrets.VIGIL_KEYSTORE_PASSWORD }}
+
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: vigil-release
+          name: ${{ steps.release_mode.outputs.artifact_name }}
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 

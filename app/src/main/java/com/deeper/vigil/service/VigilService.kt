@@ -22,17 +22,20 @@ import com.deeper.vigil.notify.AlertDispatcher
 import com.deeper.vigil.security.AdminActions
 
 /**
- * Keeps the phone protected while the screen is off: runs the bot, watches the SIM,
- * and survives a reboot. Android requires the small notification; it can't be hidden.
+ * Provides best-effort background bot/SIM monitoring. Actual uptime depends on Android and OEM
+ * execution policies; foreground mode requires a visible notification.
  */
 class VigilService : Service() {
 
     private var bot: TelegramBot? = null
     private var simReceiver: BroadcastReceiver? = null
     private var systemReceiver: BroadcastReceiver? = null
+    @Volatile
+    private var tickerRunning = false
     private var ticker: Thread? = null
 
     private var silentMode = false
+    private var startupAborted = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -56,17 +59,20 @@ class VigilService : Service() {
                 "من غير صلاحية الإشعارات الخدمة بتتقفل، والأوامر مش هتوصل. افتح إعدادات التطبيق واسمح بالإشعارات.",
                 "التليفون",
             )
+            startupAborted = true
             stopSelf()
             return
         }
         com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
         if (mode == com.deeper.vigil.data.ServiceMode.VISIBLE) {
             createChannel()
-            startForegroundSafely()
+            if (!startForegroundSafely()) {
+                startupAborted = true
+                return
+            }
         } else {
-            // Silent mode: an ordinary background service, no notification, no entry in the
-            // phone's background-activity panel. Android may kill it; the heartbeat revives it and
-            // every kill is counted so the diagnostics screen tells the truth.
+            // Silent mode is not a foreground service. Android/OEM policy may stop it and may
+            // block a background restart; the heartbeat is best-effort only.
             silentMode = true
         }
         startBotIfConfigured()
@@ -76,7 +82,7 @@ class VigilService : Service() {
         startTicker()
         Thread { runCatching { com.deeper.vigil.net.BotStatus.check(this) } }.apply { isDaemon = true }.start()
         if (!com.deeper.vigil.security.hasSms(this)) {
-            EventLog(this).add(
+            EventLog(this).tryAdd(
                 LogEntry(
                     System.currentTimeMillis(),
                     "أوامر الرسائل مش شغالة",
@@ -92,19 +98,26 @@ class VigilService : Service() {
      * boot or settings path can hit that. Ask for the type we can actually satisfy, and if even the
      * plain data-sync service is refused, stop quietly instead of crashing the app.
      */
-    private fun startForegroundSafely() {
+    private fun startForegroundSafely(): Boolean {
         val notification = buildNotification()
-        val locationOk = com.deeper.vigil.security.hasFineLocation(this) &&
-            runCatching { getSystemService(android.location.LocationManager::class.java)?.isLocationEnabled == true }
-                .getOrDefault(false)
-        val types = if (locationOk) {
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
-                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        }
         val started = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val locationOk = com.deeper.vigil.security.hasFineLocation(this) &&
+                    runCatching {
+                        val manager = getSystemService(android.location.LocationManager::class.java)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            manager?.isLocationEnabled == true
+                        } else {
+                            manager?.isProviderEnabled(android.location.LocationManager.GPS_PROVIDER) == true ||
+                                manager?.isProviderEnabled(android.location.LocationManager.NETWORK_PROVIDER) == true
+                        }
+                    }.getOrDefault(false)
+                val types = if (locationOk) {
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
+                        android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                } else {
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                }
                 startForeground(NOTIFICATION_ID, notification, types)
             } else {
                 startForeground(NOTIFICATION_ID, notification)
@@ -119,7 +132,9 @@ class VigilService : Service() {
                 "التليفون",
             )
             stopSelf()
+            return false
         }
+        return true
     }
 
     /** Airplane mode and a dying battery both leave a trail, even when the radio is off. */
@@ -179,11 +194,22 @@ class VigilService : Service() {
 
     /** Retries anything queued while the phone had no connection. */
     private fun startTicker() {
-        if (ticker != null) return
+        if (ticker?.isAlive == true) return
+        tickerRunning = true
         ticker = Thread({
-            while (true) {
-                runCatching { AlertDispatcher.flushQueue(this) }
-                runCatching { Thread.sleep(120_000) }
+            while (tickerRunning && !Thread.currentThread().isInterrupted) {
+                runCatching { AlertDispatcher.flushQueue(applicationContext) }
+                // Evidence selected by the owner stays private and queued until Telegram is
+                // reachable; retry it alongside ordinary alerts after connectivity returns.
+                runCatching {
+                    com.deeper.vigil.evidence.EvidenceDelivery.deliverPending(applicationContext)
+                }
+                try {
+                    Thread.sleep(120_000)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    break
+                }
             }
         }, "vigil-flush").apply {
             isDaemon = true
@@ -192,6 +218,14 @@ class VigilService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (startupAborted) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (VigilSettings(this).serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         startBotIfConfigured()
         rearmIfNeeded()
         return START_STICKY
@@ -299,12 +333,7 @@ class VigilService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(this)
-        }
+        val builder = Notification.Builder(this, CHANNEL_ID)
         return builder
             .setContentTitle("Vigil شغال")
             .setContentText("بيحمي التليفون في الخلفية")
@@ -315,11 +344,8 @@ class VigilService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiping the app away must not stop the protection.
-        val restart = Intent(applicationContext, VigilService::class.java)
-        runCatching {
-            startService(restart)
-        }.onFailure {
+        // Best-effort restart request. Android may reject background service starts here.
+        if (!VigilService.start(applicationContext)) {
             com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
         }
         super.onTaskRemoved(rootIntent)
@@ -327,6 +353,9 @@ class VigilService : Service() {
 
     override fun onDestroy() {
         alive = false
+        tickerRunning = false
+        ticker?.interrupt()
+        ticker = null
         bot?.stop()
         simReceiver?.let { runCatching { unregisterReceiver(it) } }
         systemReceiver?.let { runCatching { unregisterReceiver(it) } }
@@ -344,18 +373,19 @@ class VigilService : Service() {
         private const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
         private const val EXTRA_SIM_STATE = "ss"
 
-        fun start(context: Context) {
+        fun start(context: Context): Boolean {
             val intent = Intent(context, VigilService::class.java)
             val visible = VigilSettings(context).serviceMode == com.deeper.vigil.data.ServiceMode.VISIBLE
-            runCatching {
+            return runCatching {
                 // Only the visible mode promises a foreground notification. Starting a foreground
                 // service and then not calling startForeground crashes the app on Android 8+.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && visible) {
+                if (visible) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-            }
+                true
+            }.getOrDefault(false)
         }
     }
 }

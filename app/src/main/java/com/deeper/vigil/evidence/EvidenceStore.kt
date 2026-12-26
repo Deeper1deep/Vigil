@@ -1,0 +1,430 @@
+package com.deeper.vigil.evidence
+
+import android.content.Context
+import android.net.Uri
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.FileInputStream
+import java.io.IOException
+import java.util.UUID
+
+/**
+ * Removes only expired decrypted delivery copies directly inside the app cache directory.
+ * Canonical-parent validation prevents a matching symlink from targeting another directory.
+ */
+internal fun cleanupStaleDeliveryFiles(
+    cacheDirectory: File,
+    nowMillis: Long,
+    maxAgeMillis: Long,
+): Int {
+    require(maxAgeMillis > 0) { "maxAgeMillis must be positive" }
+    val canonicalCache = cacheDirectory.canonicalFile
+    return cacheDirectory.listFiles()
+        .orEmpty()
+        .count { file ->
+            val modifiedAt = file.lastModified()
+            val isExpired = modifiedAt > 0L &&
+                modifiedAt <= nowMillis &&
+                nowMillis - modifiedAt >= maxAgeMillis
+            if (
+                file.isFile &&
+                file.name.startsWith("vigil-delivery-") &&
+                file.canonicalFile.parentFile == canonicalCache &&
+                isExpired
+            ) {
+                file.delete()
+            } else {
+                false
+            }
+        }
+}
+
+enum class EvidenceMediaType(val mimeType: String, val extension: String) {
+    IMAGE_JPEG("image/jpeg", "jpg"),
+    IMAGE_PNG("image/png", "png"),
+    IMAGE_WEBP("image/webp", "webp"),
+    VIDEO_MP4("video/mp4", "mp4"),
+    AUDIO_MP4("audio/mp4", "m4a"),
+    AUDIO_3GPP("audio/3gpp", "3gp");
+
+    companion object {
+        fun fromMimeType(value: String?): EvidenceMediaType? {
+            val normalized = value?.substringBefore(';')?.trim()?.lowercase() ?: return null
+            return entries.firstOrNull { it.mimeType == normalized }
+        }
+    }
+}
+
+enum class EvidenceDeliveryState { PENDING, FAILED, FAILED_PERMANENT, DELIVERED }
+
+data class EvidenceRecord(
+    val id: String,
+    val eventId: String,
+    val createdAt: Long,
+    val mediaType: EvidenceMediaType,
+    val fileName: String,
+    val sizeBytes: Long,
+    val source: String,
+    val state: EvidenceDeliveryState,
+    val attempts: Int,
+    val lastError: String,
+    val deliveredTargets: Set<String> = emptySet(),
+    val permanentlyFailedTargets: Set<String> = emptySet(),
+)
+
+internal fun hasUnresolvedDeliveryTarget(record: EvidenceRecord, targets: Set<String>): Boolean =
+    record.state != EvidenceDeliveryState.DELIVERED && targets.any { target ->
+        target !in record.deliveredTargets && target !in record.permanentlyFailedTargets
+    }
+
+/**
+ * Private, app-internal evidence storage and durable delivery queue.
+ *
+ * Media must be explicitly supplied by an owner-authorized capture flow or Android's
+ * system photo picker. This class does not start camera/microphone capture from a receiver,
+ * does not expose files to other apps, and never uploads media by itself.
+ */
+class EvidenceStore(context: Context) {
+    private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val directory = File(appContext.noBackupFilesDir, DIRECTORY_NAME)
+    private val crypto = EvidenceCrypto(AndroidEvidenceKeyProvider)
+
+    @Throws(IOException::class)
+    fun importFromUri(uri: Uri, eventId: String, source: String = "owner_selected"): EvidenceRecord {
+        synchronized(INDEX_LOCK) {
+        require(eventId.isNotBlank()) { "eventId must not be blank" }
+        val resolver = appContext.contentResolver
+        val mediaType = EvidenceMediaType.fromMimeType(resolver.getType(uri))
+            ?: throw IllegalArgumentException("Unsupported evidence MIME type")
+
+        val current = readRecords()
+        if (current.size >= MAX_ITEMS) throw IOException("Evidence queue is full")
+        if (current.sumOf { it.sizeBytes } >= MAX_TOTAL_BYTES) throw IOException("Evidence storage limit reached")
+
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw IOException("Unable to create private evidence directory")
+        }
+
+        val id = UUID.randomUUID().toString()
+        val fileName = "$id.${mediaType.extension}.enc"
+        val destination = File(directory, fileName)
+        val temporary = File(directory, ".$id.importing")
+        var copied = 0L
+
+        try {
+            val input = resolver.openInputStream(uri) ?: throw IOException("Unable to open selected media")
+            input.use { sourceStream ->
+                temporary.outputStream().buffered().use { output ->
+                    copied = crypto.encrypt(sourceStream, output, MAX_FILE_BYTES, evidenceAad(id, eventId, mediaType))
+                }
+            }
+            if (copied == 0L) throw IOException("Selected evidence file is empty")
+            if (current.sumOf { it.sizeBytes } + copied > MAX_TOTAL_BYTES) {
+                throw IOException("Evidence storage limit reached")
+            }
+            if (!temporary.renameTo(destination)) throw IOException("Unable to finalize encrypted evidence file")
+            val record = EvidenceRecord(
+                id = id,
+                eventId = eventId,
+                createdAt = System.currentTimeMillis(),
+                mediaType = mediaType,
+                fileName = fileName,
+                sizeBytes = copied,
+                source = source.take(MAX_SOURCE_LENGTH),
+                state = EvidenceDeliveryState.PENDING,
+                attempts = 0,
+                lastError = "",
+            )
+            saveRecords(current + record)
+            return record
+        } catch (error: Exception) {
+            temporary.delete()
+            destination.delete()
+            throw error
+        }
+            }
+    }
+
+    fun list(): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
+        readRecords().sortedByDescending { it.createdAt }
+    }
+
+    fun pending(targets: Set<String>): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
+        readRecords()
+            .filter { record -> hasUnresolvedDeliveryTarget(record, targets) }
+            .sortedBy { it.createdAt }
+    }
+
+    /**
+     * Returns a short-lived decrypted copy for a single delivery attempt.
+     * The caller must always invoke deleteDeliveryFile in a finally block.
+     */
+    @Throws(IOException::class)
+    fun fileFor(record: EvidenceRecord): File? {
+        synchronized(INDEX_LOCK) {
+        val currentRecord = readRecords().firstOrNull { it.id == record.id } ?: return null
+        val safeName = File(currentRecord.fileName).name
+        if (safeName != currentRecord.fileName) return null
+        val stored = File(directory, safeName)
+        if (!stored.isFile) return null
+
+        val encryptedRecord = if (safeName.endsWith(".enc")) currentRecord else migrateLegacyFile(currentRecord, stored)
+        val legacyName = "${encryptedRecord.id}.${encryptedRecord.mediaType.extension}"
+        val legacyFile = File(directory, legacyName)
+        val encryptedFile = File(directory, encryptedRecord.fileName)
+        if (legacyFile != encryptedFile && legacyFile.exists() && !legacyFile.delete()) {
+            throw IOException("Unable to remove legacy plaintext evidence copy")
+        }
+        if (!encryptedFile.isFile || encryptedFile.length() > MAX_FILE_BYTES + ENCRYPTION_OVERHEAD_BYTES) {
+            throw IOException("Encrypted evidence file is missing or exceeds its size limit")
+        }
+
+        val temporary = File(appContext.cacheDir, "vigil-delivery-${UUID.randomUUID()}.${encryptedRecord.mediaType.extension}")
+        try {
+            FileInputStream(encryptedFile).buffered().use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val decryptedSize = crypto.decrypt(input, output, MAX_FILE_BYTES, evidenceAad(encryptedRecord.id, encryptedRecord.eventId, encryptedRecord.mediaType))
+                    if (decryptedSize != encryptedRecord.sizeBytes) {
+                        throw IOException("Evidence size does not match its authenticated metadata")
+                    }
+                }
+            }
+            return temporary
+        } catch (error: Exception) {
+            temporary.delete()
+            if (error is IOException) throw error
+            throw IOException("Unable to decrypt evidence file", error)
+        }
+            }
+    }
+
+    /** Remove decrypted delivery copies left behind by a process that died during upload. */
+    fun cleanupStaleDeliveryFiles(nowMillis: Long = System.currentTimeMillis()): Int =
+        synchronized(INDEX_LOCK) {
+            cleanupStaleDeliveryFiles(appContext.cacheDir, nowMillis, STALE_DELIVERY_FILE_AGE_MS)
+        }
+
+    fun deleteDeliveryFile(file: File) = synchronized(INDEX_LOCK) {
+        runCatching {
+            if (file.canonicalFile.parentFile == appContext.cacheDir.canonicalFile &&
+                file.name.startsWith("vigil-delivery-")
+            ) {
+                file.delete()
+            }
+        }
+    }
+
+    /** Encrypts files created by the previous plaintext format without deleting the original first. */
+    @Throws(IOException::class)
+    private fun migrateLegacyFile(record: EvidenceRecord, legacyFile: File): EvidenceRecord {
+        if (legacyFile.length() != record.sizeBytes || legacyFile.length() > MAX_FILE_BYTES) {
+            throw IOException("Legacy evidence file is missing or changed")
+        }
+        val encryptedName = "${record.id}.${record.mediaType.extension}.enc"
+        val encryptedFile = File(directory, encryptedName)
+        val temporary = File(directory, ".${record.id}.migrating")
+        try {
+            FileInputStream(legacyFile).buffered().use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val encryptedSize = crypto.encrypt(input, output, MAX_FILE_BYTES, evidenceAad(record.id, record.eventId, record.mediaType))
+                    if (encryptedSize != record.sizeBytes) throw IOException("Legacy evidence size changed during migration")
+                }
+            }
+            if (encryptedFile.exists() && !encryptedFile.delete()) {
+                throw IOException("Unable to replace stale encrypted evidence")
+            }
+            if (!temporary.renameTo(encryptedFile)) throw IOException("Unable to finalize encrypted evidence migration")
+            val records = readRecords()
+            val updated = records.map { if (it.id == record.id) it.copy(fileName = encryptedName) else it }
+            try {
+                saveRecords(updated)
+            } catch (error: Exception) {
+                encryptedFile.delete()
+                throw error
+            }
+            legacyFile.delete()
+            return record.copy(fileName = encryptedName)
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    fun markTargetDelivered(id: String, target: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
+        it.copy(
+            state = EvidenceDeliveryState.PENDING,
+            lastError = if (it.permanentlyFailedTargets.isEmpty()) "" else it.lastError,
+            deliveredTargets = it.deliveredTargets + target,
+        )
+    } }
+
+    fun markTargetPermanentlyFailed(id: String, target: String, error: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
+        it.copy(
+            state = EvidenceDeliveryState.PENDING,
+            lastError = error.take(MAX_ERROR_LENGTH),
+            permanentlyFailedTargets = it.permanentlyFailedTargets + target,
+        )
+    } }
+
+    fun markPermanentlyFailed(id: String, error: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
+        it.copy(
+            state = EvidenceDeliveryState.FAILED_PERMANENT,
+            attempts = it.attempts + 1,
+            lastError = error.take(MAX_ERROR_LENGTH),
+        )
+    } }
+
+    fun markDelivered(id: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
+        it.copy(state = EvidenceDeliveryState.DELIVERED, lastError = "")
+    } }
+
+    fun markFailed(id: String, error: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
+        it.copy(
+            state = EvidenceDeliveryState.FAILED,
+            attempts = it.attempts + 1,
+            lastError = if (it.permanentlyFailedTargets.isEmpty()) error.take(MAX_ERROR_LENGTH) else it.lastError,
+        )
+    } }
+
+    fun delete(id: String): Boolean {
+        synchronized(INDEX_LOCK) {
+        val records = readRecords()
+        val record = records.firstOrNull { it.id == id } ?: return false
+        val storedName = File(record.fileName).name
+        // Persist the removal first. If metadata commit fails, the encrypted evidence file
+        // remains intact and the record can still be recovered.
+        saveRecords(records.filterNot { it.id == id })
+        if (storedName == record.fileName) {
+            File(directory, storedName).delete()
+            if (storedName.endsWith(".enc")) File(directory, storedName.removeSuffix(".enc")).delete()
+        }
+        return true
+            }
+    }
+
+    private fun evidenceAad(id: String, eventId: String, mediaType: EvidenceMediaType): ByteArray =
+        "$id|$eventId|${mediaType.name}".toByteArray(Charsets.UTF_8)
+
+    private fun update(id: String, transform: (EvidenceRecord) -> EvidenceRecord): Boolean {
+        val records = readRecords()
+        var found = false
+        val updated = records.map {
+            if (it.id == id) {
+                found = true
+                transform(it)
+            } else it
+        }
+        if (found) saveRecords(updated)
+        return found
+    }
+
+    private fun readRecords(): List<EvidenceRecord> {
+        val raw = prefs.getString(KEY_RECORDS, "[]").orEmpty()
+        return try {
+            val array = JSONArray(raw)
+            if (array.length() > MAX_ITEMS) {
+                throw IOException("Evidence index exceeds its record limit")
+            }
+            buildList {
+                for (index in 0 until array.length()) {
+                    val item = array.getJSONObject(index)
+                    val mediaType = EvidenceMediaType.valueOf(item.getString("mediaType"))
+                    val state = EvidenceDeliveryState.valueOf(item.getString("state"))
+                    val id = item.getString("id")
+                    if (runCatching { UUID.fromString(id).toString() == id }.getOrDefault(false).not()) {
+                        throw IOException("Evidence index contains an invalid record ID")
+                    }
+                    val fileName = item.getString("fileName")
+                    val legacyName = "$id.${mediaType.extension}"
+                    if (fileName != legacyName && fileName != "$legacyName.enc") {
+                        throw IOException("Evidence index contains an unsafe file name")
+                    }
+                    val sizeBytes = item.getLong("sizeBytes")
+                    if (sizeBytes !in 1..MAX_FILE_BYTES) {
+                        throw IOException("Evidence index contains an invalid evidence size")
+                    }
+                    add(
+                        EvidenceRecord(
+                            id = id,
+                            eventId = item.getString("eventId").also {
+                                if (it.isBlank()) throw IOException("Evidence index contains a blank event ID")
+                            },
+                            createdAt = item.getLong("createdAt"),
+                            mediaType = mediaType,
+                            fileName = fileName,
+                            sizeBytes = sizeBytes,
+                            source = item.optString("source"),
+                            state = state,
+                            attempts = item.optInt("attempts"),
+                            lastError = item.optString("lastError"),
+                            deliveredTargets = item.optJSONArray("deliveredTargets")?.let { targets ->
+                                buildSet {
+                                    for (targetIndex in 0 until targets.length()) {
+                                        val target = targets.optString(targetIndex)
+                                        if (target.isBlank()) throw IOException("Evidence index contains an invalid delivery target")
+                                        add(target)
+                                    }
+                                }
+                            } ?: emptySet(),
+                            permanentlyFailedTargets = item.optJSONArray("permanentlyFailedTargets")?.let { targets ->
+                                buildSet {
+                                    for (targetIndex in 0 until targets.length()) {
+                                        val target = targets.optString(targetIndex)
+                                        if (target.isBlank()) throw IOException("Evidence index contains an invalid delivery target")
+                                        add(target)
+                                    }
+                                }
+                            } ?: emptySet(),
+                        )
+                    )
+                }
+            }
+        } catch (error: Exception) {
+            if (error is IOException) throw error
+            throw IOException("Evidence index is unreadable; refusing to overwrite or discard stored records", error)
+        }
+    }
+
+    private fun saveRecords(records: List<EvidenceRecord>) {
+        val array = JSONArray()
+        records.takeLast(MAX_ITEMS).forEach { record ->
+            array.put(
+                JSONObject()
+                    .put("id", record.id)
+                    .put("eventId", record.eventId)
+                    .put("createdAt", record.createdAt)
+                    .put("mediaType", record.mediaType.name)
+                    .put("fileName", record.fileName)
+                    .put("sizeBytes", record.sizeBytes)
+                    .put("source", record.source)
+                    .put("state", record.state.name)
+                    .put("attempts", record.attempts)
+                    .put("lastError", record.lastError)
+                    .put("deliveredTargets", JSONArray().apply {
+                        record.deliveredTargets.forEach(::put)
+                    })
+                    .put("permanentlyFailedTargets", JSONArray().apply {
+                        record.permanentlyFailedTargets.forEach(::put)
+                    })
+            )
+        }
+        check(prefs.edit().putString(KEY_RECORDS, array.toString()).commit()) {
+            "Unable to persist evidence metadata"
+        }
+    }
+
+    companion object {
+        private val INDEX_LOCK = Any()
+        const val MAX_FILE_BYTES = 50L * 1024 * 1024
+        const val MAX_TOTAL_BYTES = 250L * 1024 * 1024
+        const val MAX_ITEMS = 100
+        const val STALE_DELIVERY_FILE_AGE_MS = 60L * 60L * 1000L
+        private const val PREFS_NAME = "vigil_evidence_index"
+        private const val KEY_RECORDS = "records"
+        private const val DIRECTORY_NAME = "vigil_evidence"
+        private const val MAX_SOURCE_LENGTH = 64
+        private const val MAX_ERROR_LENGTH = 240
+        private const val ENCRYPTION_OVERHEAD_BYTES = 64L
+    }
+}

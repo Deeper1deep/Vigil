@@ -113,11 +113,11 @@ object CommandHandler {
                 settings.lockScreenArmed = false
                 // Tell a running dead-mode screen to close itself; the flag alone would leave it black.
                 context.sendBroadcast(
-                    Intent(DeadModeActivity.ACTION_DEAD_MODE_OFF).setPackage(context.packageName)
+                    Intent(DeadModeActivity.ACTION_DEAD_MODE_OFF).setPackage(context.packageName),
+                    DeadModeActivity.INTERNAL_BROADCAST_PERMISSION,
                 )
-                runCatching {
-                    context.sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
-                }
+                // ACTION_CLOSE_SYSTEM_DIALOGS is protected by a signature-level permission.
+                // A regular app must not broadcast it; Android closes its own system UI as needed.
                 log(context, "رجوع للوضع الطبيعي", "الوضع الميت اتقفل", actor)
                 "رجعت طبيعي ✅"
             }
@@ -183,7 +183,8 @@ object CommandHandler {
             }
 
             else -> {
-                log(context, "أمر مش معروف", rawCommand, actor)
+                // Never persist arbitrary command arguments; they may contain credentials.
+                log(context, "أمر مش معروف", "أمر غير معروف: /$command", actor)
                 "أمر مش معروف: /$command"
             }
         }
@@ -194,6 +195,7 @@ object CommandHandler {
      * asks for is what lets it lift the filter for the alarm, and the volumes are put back after.
      */
     private fun ringNow(context: Context): Boolean {
+        RingState.stop(context)
         val audio = context.getSystemService(AudioManager::class.java) ?: return false
         val notificationManager = context.getSystemService(android.app.NotificationManager::class.java)
         val hadDndAccess = notificationManager?.isNotificationPolicyAccessGranted == true
@@ -222,7 +224,6 @@ object CommandHandler {
             restore(audio, previousAlarm, notificationManager, hadDndAccess, previousFilter)
             return false
         }
-        // One stop path for all three ways out: the command, the notification button, and the timer.
         RingState.start(context) {
             runCatching { stop() }
             restore(audio, previousAlarm, notificationManager, hadDndAccess, previousFilter)

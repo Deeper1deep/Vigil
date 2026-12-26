@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.BackHandler
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -71,7 +72,15 @@ class DeadModeActivity : ComponentActivity() {
             }
         }
         runCatching {
-            registerReceiver(receiver, IntentFilter(ACTION_DEAD_MODE_OFF), Context.RECEIVER_NOT_EXPORTED)
+            val filter = IntentFilter(ACTION_DEAD_MODE_OFF)
+            ContextCompat.registerReceiver(
+                this,
+                receiver,
+                filter,
+                INTERNAL_BROADCAST_PERMISSION,
+                null,
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
         }
         offReceiver = receiver
 
@@ -117,6 +126,7 @@ class DeadModeActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_DEAD_MODE_OFF = "com.deeper.vigil.DEAD_MODE_OFF"
+        const val INTERNAL_BROADCAST_PERMISSION = "com.deeper.vigil.permission.INTERNAL_BROADCAST"
         private const val MAX_RELAUNCHES = 40
     }
 }

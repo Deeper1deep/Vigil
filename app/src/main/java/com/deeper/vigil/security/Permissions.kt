@@ -76,7 +76,7 @@ fun requestDeviceAdminIntent(context: Context): Intent =
         .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent(context))
         .putExtra(
             DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-            "Vigil بيستخدم مدير الجهاز عشان يمنع إلغاء التثبيت ويقفل التليفون عن بعد.",
+            "Vigil بيستخدم مدير الجهاز عشان يدعم القفل والمسح عن بعد. لازم تلغي تفعيله قبل إزالة التطبيق؛ لكنه لا يمنع مالك الجهاز من إزالة التطبيق نهائيًا.",
         )
 
 fun hasSms(context: Context): Boolean =
@@ -95,8 +95,8 @@ fun hasPhoneState(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
         PackageManager.PERMISSION_GRANTED
 
-fun batterySettingsIntent(context: Context): Intent =
-    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+fun batterySettingsIntent(): Intent =
+    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
 
 /**
  * Opens the "Do Not Disturb access" list, where Vigil has to be allowed so it can ring

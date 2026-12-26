@@ -1,88 +1,223 @@
 package com.deeper.vigil.notify
 
 import android.util.Base64
+import java.io.File
+import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.UUID
+import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
+open class EmailPermanentFailureException(message: String) : IOException(message)
+
+class EmailAttachmentTooLargeException(message: String) : EmailPermanentFailureException(message)
+
+data class EmailAttachment(
+    val file: File,
+    val mimeType: String,
+    val fileName: String = file.name,
+)
+
 /**
- * Minimal SMTP over TLS, enough to send an alert through Gmail with an app password.
- * Runs on a background thread; throws on any non-success reply so the caller can log it.
+ * Minimal SMTP over TLS for Gmail app passwords.
+ * Attachments are streamed in small Base64 chunks so large evidence files are not loaded in RAM.
  */
+internal fun isPermanentSmtpResponse(reply: String): Boolean =
+    reply.take(3).toIntOrNull()?.let { it in 500..599 } ?: false
+
 object EmailSender {
 
     private const val HOST = "smtp.gmail.com"
     private const val PORT = 465
+    // Conservative raw-file ceiling: Base64 adds ~33%, plus MIME headers and message body.
+    const val MAX_ATTACHMENT_BYTES = 17L * 1024L * 1024L
+    private val MIME_TYPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*/[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
     fun send(from: String, appPassword: String, recipients: List<String>, subject: String, body: String) {
-        if (from.isEmpty() || appPassword.isEmpty() || recipients.isEmpty()) return
+        sendInternal(from, appPassword, recipients, subject, body, null)
+    }
 
-        val socket: Socket = SSLSocketFactory.getDefault().createSocket(HOST, PORT)
-        socket.soTimeout = 25_000
-        socket.use { s ->
-            val reader = s.getInputStream().bufferedReader()
-            val writer = s.getOutputStream().bufferedWriter()
+    fun sendWithAttachment(
+        from: String,
+        appPassword: String,
+        recipients: List<String>,
+        subject: String,
+        body: String,
+        attachment: EmailAttachment,
+    ) {
+        require(attachment.file.isFile) { "Attachment file does not exist" }
+        if (attachment.file.length() > MAX_ATTACHMENT_BYTES) {
+            throw EmailAttachmentTooLargeException(
+                "Email attachments must be 17 MiB or smaller; use Telegram for larger evidence files"
+            )
+        }
+        require(attachment.file.length() > 0L) { "Attachment file is empty" }
+        require(attachment.mimeType.matches(MIME_TYPE_PATTERN)) { "Attachment MIME type is invalid" }
+        sendInternal(from, appPassword, recipients, subject, body, attachment)
+    }
 
-            fun readReply(): String {
-                val first = reader.readLine() ?: error("smtp closed")
-                var line = first
-                // Multi-line replies continue while the 4th character is a dash.
-                while (line.length >= 4 && line[3] == '-') {
-                    line = reader.readLine() ?: break
+    private fun sendInternal(
+        from: String,
+        appPassword: String,
+        recipients: List<String>,
+        subject: String,
+        body: String,
+        attachment: EmailAttachment?,
+    ) {
+        val safeFrom = validateAddress(from, "sender")
+        require(appPassword.isNotBlank()) { "Gmail app password is not configured" }
+        require(recipients.isNotEmpty()) { "At least one email recipient is required" }
+        val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
+        val safeSubject = headerSafe(subject)
+        val rawSocket = Socket()
+        try {
+            rawSocket.connect(InetSocketAddress(HOST, PORT), 15_000)
+            val sslSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
+            val socket = sslSocketFactory.createSocket(rawSocket, HOST, PORT, true) as SSLSocket
+            socket.use { s ->
+                // SSLSocket does not guarantee hostname verification unless endpoint identification
+                // is explicitly enabled. Validate the certificate against smtp.gmail.com.
+                s.sslParameters = s.sslParameters.apply {
+                    endpointIdentificationAlgorithm = "HTTPS"
                 }
-                return first
-            }
+                s.soTimeout = 15_000
+                s.startHandshake()
+                s.soTimeout = 90_000
+                val reader = s.getInputStream().bufferedReader()
+                val writer = s.getOutputStream().bufferedWriter()
 
-            fun expect(code: String) {
-                val reply = readReply()
-                if (!reply.startsWith(code)) error("smtp expected $code, got $reply")
-            }
+                fun readReply(): String {
+                    val first = reader.readLine() ?: error("smtp closed")
+                    var line = first
+                    while (line.length >= 4 && line[3] == '-') {
+                        line = reader.readLine() ?: break
+                    }
+                    return first
+                }
 
-            fun command(line: String) {
-                writer.write(line + "\r\n")
-                writer.flush()
-            }
+                fun expect(code: String) {
+                    val reply = readReply()
+                    if (!reply.startsWith(code)) throw smtpFailure(reply, code)
+                }
 
-            expect("220")
-            command("EHLO vigil")
-            expect("250")
-            command("AUTH LOGIN")
-            expect("334")
-            command(Base64.encodeToString(from.toByteArray(), Base64.NO_WRAP))
-            expect("334")
-            command(Base64.encodeToString(appPassword.toByteArray(), Base64.NO_WRAP))
-            expect("235")
+                fun expectOneOf(vararg codes: String) {
+                    val reply = readReply()
+                    if (codes.none(reply::startsWith)) throw smtpFailure(reply, codes.joinToString(" or "))
+                }
 
-            command("MAIL FROM:<$from>")
-            expect("250")
-            recipients.distinct().forEach { recipient ->
-                command("RCPT TO:<$recipient>")
+                fun command(line: String) {
+                    writer.write(line + "\r\n")
+                    writer.flush()
+                }
+
+                expect("220")
+                command("EHLO vigil")
                 expect("250")
-            }
+                command("AUTH LOGIN")
+                expect("334")
+                command(Base64.encodeToString(safeFrom.toByteArray(), Base64.NO_WRAP))
+                expect("334")
+                command(Base64.encodeToString(appPassword.toByteArray(), Base64.NO_WRAP))
+                expect("235")
 
-            command("DATA")
-            expect("354")
-            val message = buildString {
-                append("From: Vigil <").append(from).append(">\r\n")
-                append("To: ").append(recipients.distinct().joinToString(", ")).append("\r\n")
-                append("Subject: ").append(encodeSubject(subject)).append("\r\n")
-                append("MIME-Version: 1.0\r\n")
-                append("Content-Type: text/plain; charset=UTF-8\r\n")
-                append("Content-Transfer-Encoding: 8bit\r\n")
-                append("\r\n")
-                append(body)
-                append("\r\n.\r\n")
+                command("MAIL FROM:<$safeFrom>")
+                expect("250")
+                safeRecipients.forEach { recipient ->
+                    command("RCPT TO:<$recipient>")
+                    expectOneOf("250", "251")
+                }
+
+                command("DATA")
+                expect("354")
+
+                if (attachment == null) {
+                    writer.write(buildString {
+                        append("From: Vigil <$safeFrom>\r\n")
+                        append("To: ").append(safeRecipients.joinToString(", ")).append("\r\n")
+                        append("Subject: ").append(encodeSubject(safeSubject)).append("\r\n")
+                        append("MIME-Version: 1.0\r\n")
+                        append("Content-Type: text/plain; charset=UTF-8\r\n")
+                        append("Content-Transfer-Encoding: base64\r\n\r\n")
+                    })
+                    writeBase64(body.toByteArray(Charsets.UTF_8), writer)
+                } else {
+                    val boundary = "Vigil_${UUID.randomUUID().toString().replace("-", "")}"
+                    writer.write("From: Vigil <$safeFrom>\r\n")
+                    writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
+                    writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
+                    writer.write("MIME-Version: 1.0\r\n")
+                    writer.write("Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n\r\n")
+                    writer.write("--$boundary\r\n")
+                    writer.write("Content-Type: text/plain; charset=UTF-8\r\n")
+                    writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                    writeBase64(body.toByteArray(Charsets.UTF_8), writer)
+                    writer.write("\r\n--$boundary\r\n")
+                    writer.write("Content-Type: ${attachment.mimeType}; name=\"${safeFileName(attachment.fileName)}\"\r\n")
+                    writer.write("Content-Disposition: attachment; filename=\"${safeFileName(attachment.fileName)}\"\r\n")
+                    writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                    attachment.file.inputStream().buffered().use { input ->
+                        val buffer = ByteArray(57)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            writer.write(Base64.encodeToString(buffer.copyOf(count), Base64.NO_WRAP))
+                            writer.write("\r\n")
+                        }
+                    }
+                    writer.write("\r\n--$boundary--\r\n")
+                }
+
+                writer.write(".\r\n")
+                writer.flush()
+                expect("250")
+                command("QUIT")
             }
-            writer.write(message)
-            writer.flush()
-            expect("250")
-            command("QUIT")
+        } catch (error: Exception) {
+            runCatching { rawSocket.close() }
+            throw error
         }
     }
 
-    /** Arabic subjects need an encoded word; ASCII passes through untouched. */
+    private fun smtpFailure(reply: String, expected: String): IOException {
+        val responseCode = reply.take(3).toIntOrNull()
+        return if (isPermanentSmtpResponse(reply)) {
+            EmailPermanentFailureException("SMTP permanently rejected the request (code ${responseCode ?: "unknown"})")
+        } else {
+            IOException("SMTP expected $expected but received a temporary or invalid response")
+        }
+    }
+
+    private fun writeBase64(bytes: ByteArray, writer: java.io.BufferedWriter) {
+        var offset = 0
+        while (offset < bytes.size) {
+            val count = minOf(57, bytes.size - offset)
+            writer.write(Base64.encodeToString(bytes.copyOfRange(offset, offset + count), Base64.NO_WRAP))
+            writer.write("\r\n")
+            offset += count
+        }
+    }
+
+    private fun validateAddress(value: String, field: String): String {
+        val address = value.trim()
+        require(address.isNotEmpty()) { "Email $field is not configured" }
+        require(address.none { it.isWhitespace() || it == '\r' || it == '\n' }) {
+            "Email $field contains invalid whitespace"
+        }
+        require(address.count { it == '@' } == 1 && !address.contains('<') && !address.contains('>')) {
+            "Email $field address is invalid"
+        }
+        return address
+    }
+
+    private fun headerSafe(value: String): String =
+        value.replace("\r", " ").replace("\n", " ").trim()
+
+    private fun safeFileName(value: String): String =
+        File(value).name.replace(Regex("[^A-Za-z0-9._-]"), "_")
+
     private fun encodeSubject(subject: String): String {
-        val ascii = subject.all { it.code < 128 }
-        if (ascii) return subject
+        if (subject.all { it.code < 128 }) return subject
         val encoded = Base64.encodeToString(subject.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
         return "=?UTF-8?B?$encoded?="
     }

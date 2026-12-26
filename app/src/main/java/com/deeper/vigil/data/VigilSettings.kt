@@ -1,18 +1,18 @@
 package com.deeper.vigil.data
 
 import android.content.Context
+import java.security.SecureRandom
 
 enum class BackupTarget { OFF, TELEGRAM, DRIVE, BOTH }
 
 /**
  * How the protection stays alive.
  *
- * SILENT is what the owner asked for: an ordinary background service with no notification and no
- * entry in Samsung's background-activity panel, kept alive by a revive loop. It is the pattern
- * older anti-theft apps use and the platform is more likely to kill it, which is why every kill is
- * logged and counted. VISIBLE is the foreground service: dependable, but it shows a notification
- * and appears in that panel. SCHEDULED has no service at all: work happens on periodic wake-ups,
- * so commands can arrive up to fifteen minutes late.
+ * SILENT is an ordinary background service without a foreground notification. Modern Android
+ * and OEM battery policies may stop it and may also block a background restart; the heartbeat is
+ * best-effort, not a keep-alive guarantee. VISIBLE uses a foreground notification and is the
+ * more dependable continuous mode. SCHEDULED avoids a long-running service and relies on
+ * WorkManager/periodic wake-ups, so command and delivery latency is expected.
  */
 enum class ServiceMode { SILENT, VISIBLE, SCHEDULED }
 
@@ -166,10 +166,16 @@ class VigilSettings(context: Context) {
         get() = prefs.getLong(KEY_WIPE_LOCKED, 0L)
         set(value) = prefs.edit().putLong(KEY_WIPE_LOCKED, value).apply()
 
-    /** Telegram update offset, persisted so commands are not replayed after a restart. */
+    /** Telegram update offset, persisted only after the update has been handled. */
     var telegramOffset: Long
         get() = prefs.getLong(KEY_TG_OFFSET, 0L)
         set(value) = prefs.edit().putLong(KEY_TG_OFFSET, value).apply()
+
+    /** Synchronously acknowledge a handled Telegram update; false means it must be retried. */
+    fun commitTelegramOffset(value: Long): Boolean {
+        if (value < 0L) return false
+        return prefs.edit().putLong(KEY_TG_OFFSET, value).commit()
+    }
 
     /**
      * A random word the owner has to include in every SMS command, so knowing the phone number
@@ -177,15 +183,21 @@ class VigilSettings(context: Context) {
      */
     val smsSecret: String
         get() {
+            if (!secure.encrypted) return "غير متاح"
             val existing = secure.get(KEY_SMS_SECRET)
-            if (existing.isNotEmpty()) return existing
+            if (!secure.encrypted) return "غير متاح"
+            // Rotate legacy short secrets so upgraded installs receive the stronger format too.
+            if (existing.length >= 16) return existing
+            val random = SecureRandom()
             val fresh = buildString {
-                repeat(4) {
-                    append(ALPHABET[(Math.random() * ALPHABET.length).toInt()])
+                repeat(16) {
+                    append(ALPHABET[random.nextInt(ALPHABET.length)])
                 }
             }
-            secure.put(KEY_SMS_SECRET, fresh)
-            return fresh
+            return runCatching {
+                secure.put(KEY_SMS_SECRET, fresh)
+                fresh
+            }.getOrDefault("غير متاح")
         }
 
     /** The owner's private chat with the bot. Commands from any other chat are refused. */

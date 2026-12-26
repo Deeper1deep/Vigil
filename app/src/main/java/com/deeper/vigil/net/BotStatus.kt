@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.data.TrustedContacts
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -11,7 +12,7 @@ import java.net.URL
 /**
  * What the Telegram side is actually doing, so the screen can say which part is missing instead
  * of a bare "not active". Three separate facts: is there a token, does Telegram accept it, and has
- * the owner ever written to the bot (that is the only way the app learns his chat id).
+ * the owner Telegram ID is configured locally and the owner has opened a private chat with the bot.
  */
 enum class BotState { NO_TOKEN, NO_NETWORK, REJECTED, WAITING_FOR_OWNER, READY, UNKNOWN }
 
@@ -35,7 +36,8 @@ object BotStatus {
             return
         }
         settings.botUsername = body.optJSONObject("result")?.optString("username").orEmpty()
-        settings.botState = if (settings.ownerChatId.isEmpty()) {
+        val ownerId = TrustedContacts(context).ownerTelegramId
+        settings.botState = if (ownerId.isBlank() || settings.ownerChatId.isBlank()) {
             BotState.WAITING_FOR_OWNER.name
         } else {
             BotState.READY.name

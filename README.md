@@ -7,20 +7,19 @@ so plainly where Android does not allow something.
 
 ## What it does
 
-- Remote lock, ring, locate and wipe from Telegram, with SMS as the fallback when there is no data.
+- Remote lock, ring and locate through Telegram, with SMS commands as a fallback for supported actions when there is no data. Remote wipe is Telegram-only and requires its separate wipe code.
 - A lock screen of its own with the owner's number and a reward line, shown before anything else.
 - Dead mode: a black screen that closes itself the moment the owner sends `/normal`, or when the
   owner's code is entered after five taps in the corner.
 - Alerts to Telegram and email on wrong unlock attempts, SIM change, airplane mode and low battery.
   Email goes out over SMTP with an app password the owner enters once in Settings; the credential is
-  stored encrypted on the device and never in the build.
+  stored encrypted on the device and never in the build. Email attachments are capped at 17 MB raw;
+  use Telegram for larger evidence files.
 - Alerts that are written while the phone has no connection are queued and sent when it comes back.
 - Commands are accepted only from the owner, only in a private Telegram chat. Groups and channels
   are refused, because a reply there would show the phone's position to everyone in it.
 - A log of everything that happened, with times.
-- No launcher entry in release builds; the app opens from the dialer with `*#*#84445#*#*`. The
-  launcher icon still exists, because the system uses it in Settings, in the app switcher and in the
-  installer.
+- The launcher icon is enabled by default so the owner can open the app after installation. The owner can hide it in Settings after setting a lock code, then reopen Vigil from the dialer with `*#*#84445#*#*`. Hiding the launcher does not remove the app from Android Settings or make it uninstall-proof.
 - Device admin, so lock and wipe work. It does not block an uninstall on a normal phone: Android only
   allows that for device-owner apps. What it does do is report the moment the admin is turned off.
 
@@ -28,7 +27,7 @@ so plainly where Android does not allow something.
 
 - It does not take pictures or record audio of whoever is holding the phone. That would mean
   recording people who do not know they are being recorded, and this project does not do that.
-- It cannot read WhatsApp messages, count wrong attempts on the system lock screen, survive a
+- It cannot read WhatsApp messages or detect biometric unlock failures (Android only exposes PIN/password/pattern failures to the configured device administrator), survive a
   factory reset from recovery, or hide its own notification completely. Those are Android limits,
   not missing features.
 - The location command reports the last position the phone recorded, with how old it is. It is not a
@@ -42,9 +41,9 @@ yet.
 
 The launcher mark and the in-app mark are the owner's own artwork.
 
-SMS commands need the phone secret; remote wipe is Telegram only.
+SMS commands need the phone secret; remote wipe is Telegram-only and requires its separate wipe code.
 
-The launcher icon is on after install; hiding it is a choice in Settings.
+The launcher icon is on after install; hiding it is a choice in Settings after a lock code is set.
 
 Android 13+ blocks SMS for sideloaded apps until restricted settings are allowed; the app says so and links to its own page.
 

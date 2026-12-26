@@ -28,6 +28,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.ServiceMode
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.Diagnostics
 import com.deeper.vigil.security.LauncherControl
@@ -40,7 +41,7 @@ import com.deeper.vigil.ui.theme.VigilColors
 
 @Composable
 private fun modeLabel(mode: ServiceMode): String = when (mode) {
-    ServiceMode.SILENT -> "مخفي (زي CrookCatcher)"
+    ServiceMode.SILENT -> "خلفية بدون إشعار (غير مضمونة)"
     ServiceMode.VISIBLE -> "ظاهر"
     ServiceMode.SCHEDULED -> "كل ربع ساعة"
 }
@@ -55,6 +56,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var phone by remember { mutableStateOf(settings.ownerPhone) }
     var reward by remember { mutableStateOf(settings.rewardText) }
     var token by remember { mutableStateOf(settings.telegramBotToken) }
+    var ownerTelegramId by remember { mutableStateOf(TrustedContacts(context).ownerTelegramId) }
     var alertEmail by remember { mutableStateOf(settings.alertEmail) }
     var smtpUser by remember { mutableStateOf(settings.smtpUser) }
     var smtpPassword by remember { mutableStateOf("") }
@@ -66,6 +68,8 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var hidden by remember { mutableStateOf(LauncherControl.isHidden(context)) }
     var iconNote by remember { mutableStateOf("") }
     val smsReady = hasSms(context)
+    val smsSecret = remember { settings.smsSecret }
+    val smsSecureReady = settings.secureStorageAvailable && smsSecret.isNotBlank() && smsSecret != "غير متاح"
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
     var mode by remember { mutableStateOf(settings.serviceMode) }
 
@@ -89,6 +93,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     label = { Text(if (hasCode) "كود جديد (سيب مكانه فاضي لو مش عايز تغيّره)" else "كود القفل") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
                     supportingText = { Text("من 4 لـ 8 أرقام", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -104,6 +109,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
                     supportingText = { Text("المسح عن بعد بيطلب الكود دا، مش كود القفل", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -137,6 +143,18 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     onValueChange = { token = it },
                     label = { Text("توكن بوت التليجرام") },
                     singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = ownerTelegramId,
+                    onValueChange = { ownerTelegramId = it.filter { ch -> ch in '0'..'9' }.take(20) },
+                    label = { Text("Telegram ID الخاص بي (أرقام فقط)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    supportingText = { Text("أدخل Chat ID الرقمي (حتى 20 رقمًا)، وليس @username. لا يتم ربط أول شخص يرسل للبوت تلقائيًا.", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -176,18 +194,20 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 )
                 Spacer(Modifier.height(12.dp))
                 Spacer(Modifier.height(14.dp))
-                SectionTitle("أوامر الرسائل", if (smsReady) "شغالة" else "مش شغالة")
+                SectionTitle("أوامر الرسائل", if (smsReady && smsSecureReady) "شغالة" else "متوقفة")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (smsReady) {
-                        "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${settings.smsSecret} lock"
+                    if (smsReady && smsSecureReady) {
+                        "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${smsSecret} lock"
+                    } else if (!smsSecureReady) {
+                        "أوامر الرسائل متوقفة لأن التخزين المشفر غير متاح. لن يتم استخدام سر غير محمي."
                     } else {
                         "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اضغط الزر تحت واسمح بالرسائل من صفحة التطبيق."
                     },
                     color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (!smsReady) {
+                if (!smsReady && smsSecureReady) {
                     Spacer(Modifier.height(8.dp))
                     PrimaryButton(text = "افتح صلاحيات التطبيق", onClick = {
                         context.startActivity(appDetailsIntent(context))
@@ -199,7 +219,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Text(
                     when (mode) {
                         ServiceMode.SILENT ->
-                            "خدمة عادية في الخلفية من غير إشعار، ومش هتظهر في قائمة النشاط في الخلفية. أندرويد ممكن يقفلها، ونبضة كل ربع ساعة بترجّعها، وكل مرة بتتسجل."
+                            "خدمة عادية من غير إشعار. أندرويد أو واجهة الشركة ممكن يوقفوها، والنبضة الدورية لا تضمن إعادة تشغيلها. استخدم الوضع الظاهر لو محتاج اعتمادية أعلى."
                         ServiceMode.VISIBLE ->
                             "خدمة ظاهرة بإشعار ثابت. دي الأضمن إن الأوامر توصل على طول، بس هتظهر في شريط الإشعارات وفي قائمة النشاط في الخلفية."
                         ServiceMode.SCHEDULED ->
@@ -252,7 +272,9 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(14.dp))
                 PrimaryButton(text = "حفظ", onClick = {
                     error = ""
-                    if (lockCode.isNotBlank() && lockCode.length !in 4..8) {
+                    if (!settings.secureStorageAvailable) {
+                        error = "التخزين المشفر غير متاح. تم إيقاف حفظ الأكواد والتوكن وكلمات المرور بدل تخزينها مكشوفة."
+                    } else if (lockCode.isNotBlank() && lockCode.length !in 4..8) {
                         error = "كود القفل لازم يكون من 4 لـ 8 أرقام."
                     } else if (wipeCode.isNotBlank() && wipeCode.length !in 4..8) {
                         error = "كود المسح لازم يكون من 4 لـ 8 أرقام."
@@ -274,7 +296,15 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     }
                     settings.ownerPhone = phone
                     settings.rewardText = reward
+                    val trustedContacts = TrustedContacts(context)
+                    if (settings.telegramBotToken != token.trim() ||
+                        trustedContacts.ownerTelegramId != ownerTelegramId.trim()
+                    ) {
+                        // Never keep sending evidence to a chat bound to a previous bot/owner.
+                        settings.ownerChatId = ""
+                    }
                     settings.telegramBotToken = token
+                    trustedContacts.ownerTelegramId = ownerTelegramId.trim()
                     settings.alertEmail = alertEmail
                     settings.smtpUser = smtpUser
                     if (smtpPassword.isNotBlank()) {
@@ -322,7 +352,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text("مدير الجهاز", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
                     Text(
-                        if (snapshot.deviceAdmin) "مفعّل" else "مش مفعّل — من غيره مفيش قفل ولا منع إلغاء تثبيت",
+                        if (snapshot.deviceAdmin) "مفعّل" else "مش مفعّل — القفل والمسح عن بُعد مش هيشتغلوا. مدير الجهاز لا يمنع إلغاء التثبيت نهائيًا.",
                         color = if (snapshot.deviceAdmin) VigilColors.Ok else VigilColors.Warn,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -351,7 +381,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (settings.secureStorageAvailable) "التوكن وكود القفل متخزنين مشفّرين بمفتاح الجهاز."
-                    else "تحذير: تشفير التخزين مش متاح على الجهاز دا، فالتوكن متخزن من غير تشفير.",
+                    else "تحذير: التشفير غير متاح؛ التطبيق يرفض حفظ الأسرار بدل تخزينها كنص مكشوف.",
                     color = if (settings.secureStorageAvailable) VigilColors.Ok else VigilColors.Warn,
                     style = MaterialTheme.typography.bodySmall,
                 )

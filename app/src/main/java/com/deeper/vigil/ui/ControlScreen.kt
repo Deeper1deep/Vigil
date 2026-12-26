@@ -76,8 +76,22 @@ fun ControlScreen() {
     val log = remember { EventLog(context) }
     val settings = remember { VigilSettings(context) }
 
-    var contacts by remember { mutableStateOf(store.list()) }
-    var recent by remember { mutableStateOf(log.list().take(3)) }
+    val initialContacts = remember { runCatching { store.list() } }
+    val initialRecent = remember { runCatching { log.list().take(3) } }
+    var contacts by remember { mutableStateOf(initialContacts.getOrDefault(emptyList())) }
+    var contactsError by remember {
+        mutableStateOf(
+            if (initialContacts.isFailure) "تعذر قراءة قائمة الأشخاص الموثوقين. حفاظًا على البيانات، لم يتم استبدالها تلقائيًا."
+            else ""
+        )
+    }
+    var recent by remember { mutableStateOf(initialRecent.getOrDefault(emptyList())) }
+    var recentError by remember {
+        mutableStateOf(
+            if (initialRecent.isFailure) "تعذر قراءة سجل الأوامر. لم يتم اعتباره فارغًا أو استبداله."
+            else ""
+        )
+    }
     var showAdd by remember { mutableStateOf(false) }
     var backup by remember { mutableStateOf(settings.backupTarget) }
     var botState by remember { mutableStateOf(BotStatus.state(context)) }
@@ -117,7 +131,7 @@ fun ControlScreen() {
                             BotState.NO_TOKEN -> "مفيش توكن محفوظ. حطه في الإعدادات."
                             BotState.NO_NETWORK -> "التوكن محفوظ، بس مفيش إنترنت دلوقتي."
                             BotState.REJECTED -> "تليجرام رفض التوكن. اتأكد إنك ناسخه كامل من BotFather."
-                            BotState.WAITING_FOR_OWNER -> "التوكن شغال (@$botUsername). ناقص إنك تبعت أول رسالة للبوت من حسابك، عشان يتعرف على شاتك."
+                            BotState.WAITING_FOR_OWNER -> "التوكن شغال (@$botUsername). اكتب Telegram ID بتاعك في الإعدادات، وبعدها ابعت /start للبوت من شاتك الخاص."
                             BotState.READY -> "شغال (@$botUsername). الأوامر بتتقبل من شاتك الخاص بس."
                             BotState.UNKNOWN -> "لسه بيتأكد من التوكن…"
                         },
@@ -156,8 +170,12 @@ fun ControlScreen() {
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (contactsError.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(contactsError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
+                }
                 Spacer(Modifier.height(10.dp))
-                if (contacts.isEmpty()) {
+                if (contacts.isEmpty() && contactsError.isEmpty()) {
                     Text(
                         "مفيش حد مضاف. انت لوحدك اللي بيوصلك كل حاجة.",
                         color = VigilColors.TextSecondary,
@@ -166,8 +184,15 @@ fun ControlScreen() {
                 } else {
                     contacts.forEach { contact ->
                         ContactRow(contact) {
-                            store.remove(contact.value)
-                            contacts = store.list()
+                            runCatching {
+                                store.remove(contact.value)
+                                store.list()
+                            }.onSuccess {
+                                contacts = it
+                                contactsError = ""
+                            }.onFailure {
+                                contactsError = "تعذر تحديث قائمة الأشخاص الموثوقين. لم يتم استبدال البيانات المخزنة."
+                            }
                         }
                         Divider()
                     }
@@ -227,7 +252,11 @@ fun ControlScreen() {
             Column {
                 SectionTitle("آخر أوامر", "السجل كامل")
                 Spacer(Modifier.height(8.dp))
-                if (recent.isEmpty()) {
+                if (recentError.isNotEmpty()) {
+                    Text(recentError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (recent.isEmpty() && recentError.isEmpty()) {
                     Text(
                         "لسه مفيش أوامر. أول أمر هيظهر هنا بوقته ومين بعته.",
                         color = VigilColors.TextTertiary,
@@ -258,18 +287,31 @@ fun ControlScreen() {
         AddContactDialog(
             onDismiss = { showAdd = false },
             onAdd = { value, label ->
-                store.add(value, label)
-                contacts = store.list()
-                log.add(
-                    com.deeper.vigil.data.LogEntry(
-                        at = System.currentTimeMillis(),
-                        title = "شخص موثوق اتضاف",
-                        detail = value,
-                        actor = "انت",
+                runCatching {
+                    val added = store.add(value, label) ?: error("بيانات جهة الاتصال غير صالحة")
+                    val updatedContacts = store.list()
+                    log.tryAdd(
+                        com.deeper.vigil.data.LogEntry(
+                            at = System.currentTimeMillis(),
+                            title = "شخص موثوق اتضاف",
+                            detail = added.value,
+                            actor = "انت",
+                        )
                     )
-                )
-                recent = log.list().take(3)
-                showAdd = false
+                    contacts = updatedContacts
+                    runCatching { log.list().take(3) }
+                        .onSuccess {
+                            recent = it
+                            recentError = ""
+                        }
+                        .onFailure {
+                            recentError = "تعذر تحديث سجل الأوامر. بيانات السجل لم يتم استبدالها."
+                        }
+                    contactsError = ""
+                    showAdd = false
+                }.onFailure {
+                    contactsError = "تعذر إضافة جهة الاتصال. تحقق من Telegram ID أو البريد الإلكتروني؛ وإذا كانت البيانات المخزنة تالفة فلن يتم استبدالها."
+                }
             },
         )
     }
