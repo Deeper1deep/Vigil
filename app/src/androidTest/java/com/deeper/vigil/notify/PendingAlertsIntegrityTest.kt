@@ -29,6 +29,24 @@ class PendingAlertsIntegrityTest {
     }
 
     @Test
+    fun removingOneIdenticalQueueEntryDoesNotRemoveItsTwin() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("vigil_pending", 0)
+        val previous = prefs.getString("queue", null)
+        val identical = """[{"at":123456789,"title":"same alert","detail":"same detail"},{"at":123456789,"title":"same alert","detail":"same detail"}]"""
+        try {
+            check(prefs.edit().putString("queue", identical).commit())
+            val queue = PendingAlerts(context)
+            queue.remove(queue.list().first())
+            assertEquals(1, queue.list().size)
+        } finally {
+            prefs.edit().apply {
+                if (previous == null) remove("queue") else putString("queue", previous)
+            }.commit()
+        }
+    }
+
+    @Test
     fun malformedQueueIsNotTreatedAsEmptyOrOverwritten() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("vigil_pending", 0)
