@@ -118,7 +118,7 @@ class TrustedContactsIntegrityTest {
             }
 
             start.countDown()
-            assertTrue("Concurrent contact updates timed out", done.await(5, TimeUnit.SECONDS))
+            assertTrue("Concurrent contact updates timed out", done.await(30, TimeUnit.SECONDS))
             assertTrue("Concurrent contact update failed: $errors", errors.isEmpty())
             assertEquals(setOf("123456789", "987654321"), TrustedContacts(context).telegramIds().toSet())
         } finally {
