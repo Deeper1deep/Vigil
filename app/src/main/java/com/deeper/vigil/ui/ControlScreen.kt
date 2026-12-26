@@ -37,7 +37,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.withContext
 import com.deeper.vigil.net.BotStatus
 import com.deeper.vigil.net.BotState
 import androidx.compose.runtime.Composable
