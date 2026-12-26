@@ -94,15 +94,28 @@ class SmsCommandReceiver : BroadcastReceiver() {
                 .digest("$sender|\u0000${message.timestampMillis}|\u0000$body".toByteArray(Charsets.UTF_8))
                 .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
             val replayPrefs = context.getSharedPreferences(REPLAY_PREFS, Context.MODE_PRIVATE)
-            val seen = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty()
-            if (fingerprint in seen) {
-                log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر مكررة", "تم رفض إعادة تنفيذ نفس رسالة SMS.", sender))
-                return@forEach
+            // Receivers may run concurrently. Claim the fingerprint atomically in-process before
+            // executing the command so two deliveries cannot both pass the replay check.
+            val replayDecision = synchronized(REPLAY_LOCK) {
+                val seen = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty().toSet()
+                when {
+                    fingerprint in seen -> ReplayDecision.DUPLICATE
+                    replayPrefs.edit()
+                        .putStringSet(KEY_SEEN, (seen + fingerprint).toList().takeLast(MAX_SEEN_MESSAGES).toSet())
+                        .commit() -> ReplayDecision.ACCEPTED
+                    else -> ReplayDecision.PERSISTENCE_FAILED
+                }
             }
-            val updatedSeen = (seen + fingerprint).toList().takeLast(MAX_SEEN_MESSAGES).toSet()
-            if (!replayPrefs.edit().putStringSet(KEY_SEEN, updatedSeen).commit()) {
-                log.add(LogEntry(System.currentTimeMillis(), "تعذر حفظ حماية إعادة الرسائل", "تم رفض الأمر لأن سجل منع التكرار لم يُحفظ.", sender))
-                return@forEach
+            when (replayDecision) {
+                ReplayDecision.DUPLICATE -> {
+                    log.add(LogEntry(System.currentTimeMillis(), "رسالة أمر مكررة", "تم رفض إعادة تنفيذ نفس رسالة SMS.", sender))
+                    return@forEach
+                }
+                ReplayDecision.PERSISTENCE_FAILED -> {
+                    log.add(LogEntry(System.currentTimeMillis(), "تعذر حفظ حماية إعادة الرسائل", "تم رفض الأمر لأن سجل منع التكرار لم يُحفظ.", sender))
+                    return@forEach
+                }
+                ReplayDecision.ACCEPTED -> Unit
             }
 
             val command = words.drop(2).joinToString(" ")
@@ -130,7 +143,10 @@ class SmsCommandReceiver : BroadcastReceiver() {
         return shorter >= 10 && incoming.takeLast(10) == owner.takeLast(10)
     }
 
+    private enum class ReplayDecision { ACCEPTED, DUPLICATE, PERSISTENCE_FAILED }
+
     private companion object {
+        val REPLAY_LOCK = Any()
         const val TEN_MINUTES = 10 * 60 * 1000L
         const val REPLAY_PREFS = "vigil_sms_replay"
         const val KEY_SEEN = "seen_fingerprints"
