@@ -30,7 +30,7 @@ class PendingAlerts(context: Context) {
     }
 
     fun remove(item: PendingAlert) = synchronized(LOCK) {
-        save(readItems().filterNot { it == item })
+        save(readItems().toMutableList().apply { remove(item) })
     }
 
     fun clear() = synchronized(LOCK) { save(emptyList()) }
