@@ -75,6 +75,25 @@ class PendingAlertsIntegrityTest {
     }
 
     @Test
+    fun invalidAlertTitleIsRejectedWithoutChangingQueue() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("vigil_pending", 0)
+        val previous = prefs.getString("queue", null)
+        val existing = """[{"at":123456789,"title":"valid alert","detail":"existing"}]"""
+        try {
+            check(prefs.edit().putString("queue", existing).commit())
+            assertThrows(IllegalArgumentException::class.java) {
+                PendingAlerts(context).add("   ", "invalid title")
+            }
+            assertEquals(existing, prefs.getString("queue", null))
+        } finally {
+            prefs.edit().apply {
+                if (previous == null) remove("queue") else putString("queue", previous)
+            }.commit()
+        }
+    }
+
+    @Test
     fun malformedQueueIsNotTreatedAsEmptyOrOverwritten() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("vigil_pending", 0)
