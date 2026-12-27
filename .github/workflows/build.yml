@@ -58,7 +58,19 @@ jobs:
           disable-animations: true
           disable-spellchecker: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -wipe-data
-          script: bash -c 'gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace; test_status=$?; mkdir -p app/build/diagnostics; adb logcat -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true; adb shell dumpsys activity exit-info com.deeper.vigil > app/build/diagnostics/process-exit-info.txt 2>&1 || true; adb shell dumpsys dropbox --print > app/build/diagnostics/dropbox.txt 2>&1 || true; exit "$test_status"'
+          script: |
+            set -o pipefail
+            adb wait-for-device
+            # Keep emulator-only package verification from timing out during CI APK installation.
+            adb shell settings put global package_verifier_enable 0
+            adb shell settings put global verifier_verify_adb_installs 0
+            gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace
+            test_status=$?
+            mkdir -p app/build/diagnostics
+            adb logcat -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true
+            adb shell dumpsys activity exit-info com.deeper.vigil > app/build/diagnostics/process-exit-info.txt 2>&1 || true
+            adb shell dumpsys dropbox --print > app/build/diagnostics/dropbox.txt 2>&1 || true
+            exit "$test_status"
 
       - name: Upload Android instrumentation diagnostics
         if: always()
