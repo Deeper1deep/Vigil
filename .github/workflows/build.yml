@@ -59,7 +59,6 @@ jobs:
           disable-spellchecker: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -wipe-data
           script: |
-            set -o pipefail
             adb wait-for-device
             # Keep emulator-only package verification from timing out during CI APK installation.
             adb shell settings put global package_verifier_enable 0
