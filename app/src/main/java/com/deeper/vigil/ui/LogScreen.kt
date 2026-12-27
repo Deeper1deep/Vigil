@@ -19,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -37,7 +38,8 @@ import java.util.Locale
 @Composable
 fun LogScreen() {
     val context = LocalContext.current
-    val logRead = remember(context) { runCatching { EventLog(context).list() } }
+    var refreshToken by remember { mutableIntStateOf(0) }
+    val logRead = remember(context, refreshToken) { runCatching { EventLog(context).list() } }
     val entries = logRead.getOrDefault(emptyList())
     val logError = logRead.exceptionOrNull()?.message
     var evidenceBusy by remember { mutableStateOf(false) }
@@ -92,6 +94,8 @@ fun LogScreen() {
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
+            Button(onClick = { refreshToken++ }) { Text("تحديث") }
+            Spacer(Modifier.width(8.dp))
             StatusChip("${entries.size} حدث", VigilColors.TextSecondary, filled = false)
         }
         Spacer(Modifier.height(14.dp))
