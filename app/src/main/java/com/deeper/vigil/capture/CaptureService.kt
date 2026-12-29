@@ -66,13 +66,15 @@ class CaptureService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        stopRequested = false
         val force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
         val onlySteps = intent?.getStringArrayListExtra(EXTRA_STEPS)
             ?.mapNotNull { runCatching { CapturePolicy.Step.valueOf(it) }.getOrNull() }
             ?.takeIf { it.isNotEmpty() }
         startForegroundWithType()
         if (running) return START_NOT_STICKY
+        // Reset cancellation only when a genuinely new capture task is about to start.
+        // A duplicate start must never undo a Stop request for the active task.
+        stopRequested = false
         running = true
         captureTask = executor.submit {
             try {
