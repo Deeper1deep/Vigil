@@ -403,36 +403,78 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "بعد محاولتين فتح فاشلين: صورة أمامية وخلفية، فيديو أمامي وخلفي 10 ثواني، وصوت 10 ثواني. " +
-                        "الملفات بتتشفر وتتبعت تيليجرام وإيميل. محتاج صلاحية كاميرا ومايك، وأندرويد ممكن يمنع البدء من الخلفية وساعتها هيظهر إشعار تبدأ منه بلمسة.",
+                        "الملفات بتتشفر وتتبعت تيليجرام وإيميل. أندرويد بيمنع بدء الكاميرا من الخلفية، " +
+                        "فالخدمة بتتجهز وانت فاتح التطبيق وبيفضل إشعارها ظاهر وهي جاهزة. " +
+                        "بعد إعادة تشغيل التليفون افتح Vigil مرة واحدة عشان تتجهز تاني.",
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(8.dp))
+                val capturePermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { result ->
+                    // Granting permissions while visible is the moment Android allows the
+                    // camera/microphone service to be created: arm it immediately.
+                    if (settings.dualCameraEvidenceEnabled &&
+                        result[android.Manifest.permission.CAMERA] == true
+                    ) {
+                        com.deeper.vigil.capture.CaptureService.arm(context)
+                    }
+                }
                 GhostButton(if (dualEvidenceEnabled) "إيقاف Dual Camera Evidence" else "تفعيل Dual Camera Evidence") {
                     dualEvidenceEnabled = !dualEvidenceEnabled
                     settings.dualCameraEvidenceEnabled = dualEvidenceEnabled
+                    if (dualEvidenceEnabled) {
+                        if (com.deeper.vigil.capture.CaptureService.hasCameraPermission(context)) {
+                            com.deeper.vigil.capture.CaptureService.arm(context)
+                        } else {
+                            capturePermissionLauncher.launch(
+                                arrayOf(
+                                    android.Manifest.permission.CAMERA,
+                                    android.Manifest.permission.RECORD_AUDIO,
+                                )
+                            )
+                        }
+                    } else {
+                        com.deeper.vigil.capture.CaptureService.disarm(context)
+                    }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when {
+                        !dualEvidenceEnabled -> "الحالة: متوقف"
+                        !com.deeper.vigil.capture.CaptureService.hasCameraPermission(context) ->
+                            "الحالة: محتاج صلاحية الكاميرا"
+                        !com.deeper.vigil.capture.CaptureService.hasMicrophonePermission(context) ->
+                            "الحالة: جاهز للصور والفيديو، والصوت محتاج صلاحية المايك"
+                        com.deeper.vigil.capture.CaptureService.isArmed() ->
+                            "الحالة: جاهز ومستني محاولتين فتح غلط"
+                        else -> "الحالة: مفعّل، وهيتجهز وانت فاتح التطبيق"
+                    },
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Spacer(Modifier.height(8.dp))
                 var capPhotos by remember { mutableStateOf(settings.capturePhotos) }
                 var capVideos by remember { mutableStateOf(settings.captureVideos) }
                 var capAudio by remember { mutableStateOf(settings.captureAudio) }
                 GhostButton(if (capPhotos) "الصور: شغالة" else "الصور: مقفولة") {
                     capPhotos = !capPhotos; settings.capturePhotos = capPhotos
+                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
                 }
                 Spacer(Modifier.height(8.dp))
                 GhostButton(if (capVideos) "الفيديو: شغال" else "الفيديو: مقفول") {
                     capVideos = !capVideos; settings.captureVideos = capVideos
+                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
                 }
                 Spacer(Modifier.height(8.dp))
                 GhostButton(if (capAudio) "الصوت: شغال" else "الصوت: مقفول") {
                     capAudio = !capAudio; settings.captureAudio = capAudio
+                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
                 }
                 Spacer(Modifier.height(8.dp))
-                val permissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestMultiplePermissions()
-                ) { }
                 PrimaryButton(text = "ادّي صلاحية الكاميرا والمايك", onClick = {
-                    permissionLauncher.launch(
+                    capturePermissionLauncher.launch(
                         arrayOf(
                             android.Manifest.permission.CAMERA,
                             android.Manifest.permission.RECORD_AUDIO,
@@ -442,7 +484,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 if (dualEvidenceEnabled) {
                     PrimaryButton(text = "جرّب التصوير دلوقتي", onClick = {
-                        com.deeper.vigil.capture.CaptureService.start(context, force = true)
+                        com.deeper.vigil.capture.CaptureService.start(context, force = true, fullPlan = true)
                     })
                 } else {
                     Text("فعّل Dual Camera Evidence أولاً لتشغيل اختبار التصوير.", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)

@@ -77,9 +77,13 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Armed while the owner uses the app; stopWithTask=false so swiping Vigil away
+             does not disarm intruder capture. The owner stops it from its notification
+             or by switching DUAL CAMERA EVIDENCE off. -->
         <service
             android:name=".capture.CaptureService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="camera|microphone" />
 
         <service

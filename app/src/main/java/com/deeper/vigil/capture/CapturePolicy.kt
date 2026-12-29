@@ -14,6 +14,34 @@ object CapturePolicy {
         if (audio) add(Step.AUDIO)
     }
 
+    /**
+     * Pending steps are persisted as a string set, which loses order. Always restore them
+     * in spec order so a retry never records audio before the photos, for example.
+     */
+    fun orderedSteps(names: Collection<String>): List<Step> =
+        names.mapNotNull { name -> Step.entries.firstOrNull { it.name == name } }
+            .distinct()
+            .sortedBy { it.ordinal }
+
+    /**
+     * Steps that can actually run with the permissions currently granted. A missing camera
+     * must not block an audio-only plan, and a missing microphone drops only the audio step
+     * (videos then record without an audio track).
+     */
+    fun runnableSteps(plan: List<Step>, camera: Boolean, microphone: Boolean): List<Step> =
+        plan.filter { step ->
+            when (step) {
+                Step.AUDIO -> microphone
+                else -> camera
+            }
+        }
+
+    fun needsCamera(plan: List<Step>): Boolean = plan.any { it != Step.AUDIO }
+
+    fun needsMicrophone(plan: List<Step>): Boolean = plan.any {
+        it == Step.AUDIO || it == Step.FRONT_VIDEO || it == Step.BACK_VIDEO
+    }
+
     fun shouldRun(now: Long, lastRunAt: Long, force: Boolean): Boolean =
         force || lastRunAt == 0L || now - lastRunAt >= COOLDOWN_MS
 }
