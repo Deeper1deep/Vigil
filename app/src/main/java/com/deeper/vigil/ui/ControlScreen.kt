@@ -1,5 +1,14 @@
 package com.deeper.vigil.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import com.deeper.vigil.evidence.EvidenceDeliveryScheduler
+import com.deeper.vigil.evidence.EvidenceStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.UUID
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +37,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
-import kotlinx.coroutines.withContext
 import com.deeper.vigil.net.BotStatus
 import com.deeper.vigil.net.BotState
 import androidx.compose.runtime.Composable
@@ -58,12 +66,15 @@ import java.util.Locale
 private data class Command(val name: String, val description: String, val destructive: Boolean = false)
 
 private val COMMANDS = listOf(
-    Command("/lock", "قفل التليفون بكود جديد"),
+    Command("/lock", "قفل التليفون دلوقتي"),
     Command("/ring", "رن بأعلى صوت حتى لو صامت"),
     Command("/ring stop", "اقفل الرنة لو شغالة"),
     Command("/stop", "اقفل الرنة واكتم التنبيهات 30 دقيقة"),
     Command("/resume", "رجّع التنبيهات"),
-    Command("/loc", "آخر موقع معروف، مع عمره"),
+    Command("/loc", "موقع مباشر 15 دقيقة"),
+    Command("/loc now", "آخر موقع معروف، مع عمره"),
+    Command("/loc stop", "اقفل الموقع المباشر"),
+    Command("/net", "اختصارات وضع الطيران والبيانات"),
     Command("/status", "حالة الحماية والبطارية"),
     Command("/diag", "تشخيص كل الصلاحيات والخدمات"),
     Command("/dead", "الوضع الميت — شاشة سودة"),
@@ -78,10 +89,53 @@ fun ControlScreen() {
     val log = remember { EventLog(context) }
     val settings = remember { VigilSettings(context) }
 
-    var contacts by remember { mutableStateOf(store.list()) }
-    var recent by remember { mutableStateOf(log.list().take(3)) }
+    val initialContacts = remember { runCatching { store.list() } }
+    val initialRecent = remember { runCatching { log.list().take(3) } }
+    var contacts by remember { mutableStateOf(initialContacts.getOrDefault(emptyList())) }
+    var contactsError by remember {
+        mutableStateOf(
+            if (initialContacts.isFailure) "تعذر قراءة قائمة الأشخاص الموثوقين. حفاظًا على البيانات، لم يتم استبدالها تلقائيًا."
+            else ""
+        )
+    }
+    var recent by remember { mutableStateOf(initialRecent.getOrDefault(emptyList())) }
+    var recentError by remember {
+        mutableStateOf(
+            if (initialRecent.isFailure) "تعذر قراءة سجل الأوامر. لم يتم اعتباره فارغًا أو استبداله."
+            else ""
+        )
+    }
     var showAdd by remember { mutableStateOf(false) }
     var backup by remember { mutableStateOf(settings.backupTarget) }
+    val evidenceStore = remember { EvidenceStore(context) }
+    val evidenceScope = rememberCoroutineScope()
+    val initialEvidence = remember { runCatching { evidenceStore.list() } }
+    var evidenceItems by remember { mutableStateOf(initialEvidence.getOrDefault(emptyList())) }
+    var evidenceMessage by remember { mutableStateOf("") }
+    var evidenceError by remember {
+        mutableStateOf(
+            if (initialEvidence.isFailure) "تعذر قراءة سجل الأدلة. حفاظًا على الملفات، لم يتم اعتباره فارغًا أو استبداله." else ""
+        )
+    }
+    val evidencePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            evidenceScope.launch {
+                val imported = withContext(Dispatchers.IO) {
+                    runCatching { evidenceStore.importFromUri(uri, "owner-${UUID.randomUUID()}", "owner_selected") }
+                }
+                imported.onSuccess {
+                    evidenceItems = withContext(Dispatchers.IO) { evidenceStore.list() }
+                    evidenceError = ""
+                    evidenceMessage = "تم حفظ الملف مشفرًا داخل التطبيق، واتضاف لطابور الإرسال."
+                    runCatching { EvidenceDeliveryScheduler.enqueueNow(context) }
+                        .onFailure { evidenceError = "الملف محفوظ، لكن تعذر جدولة الإرسال التلقائي." }
+                }.onFailure { error ->
+                    evidenceMessage = ""
+                    evidenceError = error.message?.take(180) ?: "تعذر استيراد الملف."
+                }
+            }
+        }
+    }
     var botState by remember { mutableStateOf(BotStatus.state(context)) }
     var botUsername by remember { mutableStateOf(settings.botUsername) }
     LaunchedEffect(Unit) {
@@ -119,7 +173,7 @@ fun ControlScreen() {
                             BotState.NO_TOKEN -> "مفيش توكن محفوظ. حطه في الإعدادات."
                             BotState.NO_NETWORK -> "التوكن محفوظ، بس مفيش إنترنت دلوقتي."
                             BotState.REJECTED -> "تليجرام رفض التوكن. اتأكد إنك ناسخه كامل من BotFather."
-                            BotState.WAITING_FOR_OWNER -> "التوكن شغال (@$botUsername). ناقص إنك تبعت أول رسالة للبوت من حسابك، عشان يتعرف على شاتك."
+                            BotState.WAITING_FOR_OWNER -> "التوكن شغال (@$botUsername). اكتب Telegram ID بتاعك في الإعدادات، وبعدها ابعت /start للبوت من شاتك الخاص."
                             BotState.READY -> "شغال (@$botUsername). الأوامر بتتقبل من شاتك الخاص بس."
                             BotState.UNKNOWN -> "لسه بيتأكد من التوكن…"
                         },
@@ -158,8 +212,12 @@ fun ControlScreen() {
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (contactsError.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(contactsError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
+                }
                 Spacer(Modifier.height(10.dp))
-                if (contacts.isEmpty()) {
+                if (contacts.isEmpty() && contactsError.isEmpty()) {
                     Text(
                         "مفيش حد مضاف. انت لوحدك اللي بيوصلك كل حاجة.",
                         color = VigilColors.TextSecondary,
@@ -168,8 +226,15 @@ fun ControlScreen() {
                 } else {
                     contacts.forEach { contact ->
                         ContactRow(contact) {
-                            store.remove(contact.value)
-                            contacts = store.list()
+                            runCatching {
+                                store.remove(contact.value)
+                                store.list()
+                            }.onSuccess {
+                                contacts = it
+                                contactsError = ""
+                            }.onFailure {
+                                contactsError = "تعذر تحديث قائمة الأشخاص الموثوقين. لم يتم استبدال البيانات المخزنة."
+                            }
                         }
                         Divider()
                     }
@@ -186,6 +251,72 @@ fun ControlScreen() {
                     Icon(Icons.Filled.Add, contentDescription = null, tint = VigilColors.Primary, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("إضافة شخص", color = VigilColors.Primary, style = MaterialTheme.typography.labelSmall)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("الأدلة المحفوظة", "${evidenceItems.size}/100")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "اختار صورة أو فيديو أو ملف صوتي من جهازك. الملف بيتشفّر محليًا قبل إضافته لطابور الإرسال إلى وجهاتك المضبوطة.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(
+                    text = "اختيار صورة أو فيديو أو صوت",
+                    onClick = { evidencePicker.launch(arrayOf("image/*", "video/*", "audio/*")) },
+                )
+                if (evidenceMessage.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(evidenceMessage, color = VigilColors.Ok, style = MaterialTheme.typography.bodySmall)
+                }
+                if (evidenceError.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(evidenceError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
+                }
+                if (evidenceItems.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    evidenceItems.take(5).forEach { item ->
+                        Divider()
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    when (item.mediaType) {
+                                        com.deeper.vigil.evidence.EvidenceMediaType.IMAGE_JPEG,
+                                        com.deeper.vigil.evidence.EvidenceMediaType.IMAGE_PNG,
+                                        com.deeper.vigil.evidence.EvidenceMediaType.IMAGE_WEBP -> "صورة"
+                                        com.deeper.vigil.evidence.EvidenceMediaType.VIDEO_MP4 -> "فيديو"
+                                        else -> "ملف صوتي"
+                                    },
+                                    color = VigilColors.Text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Text(
+                                    when (item.state) {
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED -> "تم الإرسال"
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.FAILED_PERMANENT -> "تعذر الإرسال نهائيًا لإحدى الوجهات"
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.FAILED -> "فشل مؤقت — ستتم إعادة المحاولة"
+                                        com.deeper.vigil.evidence.EvidenceDeliveryState.PENDING -> "في انتظار الإرسال أو اكتمال الوجهات"
+                                    },
+                                    color = VigilColors.TextTertiary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            TextButton(onClick = {
+                                evidenceScope.launch {
+                                    val deleted = withContext(Dispatchers.IO) { runCatching { evidenceStore.delete(item.id) } }
+                                    deleted.onSuccess {
+                                        evidenceItems = withContext(Dispatchers.IO) { evidenceStore.list() }
+                                        evidenceError = ""
+                                    }.onFailure { evidenceError = "تعذر حذف ملف الدليل بأمان." }
+                                }
+                            }) { Text("حذف", color = VigilColors.Bad) }
+                        }
+                    }
                 }
             }
         }
@@ -229,7 +360,11 @@ fun ControlScreen() {
             Column {
                 SectionTitle("آخر أوامر", "السجل كامل")
                 Spacer(Modifier.height(8.dp))
-                if (recent.isEmpty()) {
+                if (recentError.isNotEmpty()) {
+                    Text(recentError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
+                }
+                if (recent.isEmpty() && recentError.isEmpty()) {
                     Text(
                         "لسه مفيش أوامر. أول أمر هيظهر هنا بوقته ومين بعته.",
                         color = VigilColors.TextTertiary,
@@ -260,18 +395,31 @@ fun ControlScreen() {
         AddContactDialog(
             onDismiss = { showAdd = false },
             onAdd = { value, label ->
-                store.add(value, label)
-                contacts = store.list()
-                log.add(
-                    com.deeper.vigil.data.LogEntry(
-                        at = System.currentTimeMillis(),
-                        title = "شخص موثوق اتضاف",
-                        detail = value,
-                        actor = "انت",
+                runCatching {
+                    val added = store.add(value, label) ?: error("بيانات جهة الاتصال غير صالحة")
+                    val updatedContacts = store.list()
+                    log.tryAdd(
+                        com.deeper.vigil.data.LogEntry(
+                            at = System.currentTimeMillis(),
+                            title = "شخص موثوق اتضاف",
+                            detail = added.value,
+                            actor = "انت",
+                        )
                     )
-                )
-                recent = log.list().take(3)
-                showAdd = false
+                    contacts = updatedContacts
+                    runCatching { log.list().take(3) }
+                        .onSuccess {
+                            recent = it
+                            recentError = ""
+                        }
+                        .onFailure {
+                            recentError = "تعذر تحديث سجل الأوامر. بيانات السجل لم يتم استبدالها."
+                        }
+                    contactsError = ""
+                    showAdd = false
+                }.onFailure {
+                    contactsError = "تعذر إضافة جهة الاتصال. تحقق من Telegram ID أو البريد الإلكتروني؛ وإذا كانت البيانات المخزنة تالفة فلن يتم استبدالها."
+                }
             },
         )
     }

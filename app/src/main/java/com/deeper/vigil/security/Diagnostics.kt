@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.location.LocationManager
 import android.os.BatteryManager
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
@@ -30,7 +31,13 @@ object Diagnostics {
         val dnd = context.getSystemService(NotificationManager::class.java)
             ?.isNotificationPolicyAccessGranted == true
         val locationOn = runCatching {
-            context.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
+            val manager = context.getSystemService(LocationManager::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                manager?.isLocationEnabled == true
+            } else {
+                manager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true ||
+                    manager?.isProviderEnabled(LocationManager.NETWORK_PROVIDER) == true
+            }
         }.getOrDefault(false)
         val serviceRunning = runCatching {
             val manager = context.getSystemService(ActivityManager::class.java)

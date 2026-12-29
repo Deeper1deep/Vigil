@@ -34,7 +34,13 @@ object SecretHash {
     }
 
     private fun derive(secret: String, salt: ByteArray): ByteArray {
-        val spec = PBEKeySpec(secret.toCharArray(), salt, ITERATIONS, KEY_BITS)
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val password = secret.toCharArray()
+        val spec = PBEKeySpec(password, salt, ITERATIONS, KEY_BITS)
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+            password.fill('\u0000')
+        }
     }
 }

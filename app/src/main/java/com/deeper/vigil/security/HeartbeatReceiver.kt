@@ -12,10 +12,8 @@ import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.service.VigilService
 
 /**
- * The heartbeat that a real anti-theft app needs: Samsung and stock Android both kill background
- * services, and with the notification hidden there is nothing keeping Vigil alive. Every fifteen
- * minutes this checks whether the service is running and starts it again if it is not, and it
- * records that it had to, so the diagnostics screen can show the truth.
+ * Best-effort heartbeat. The alarm is inexact, OEM policy may defer it, and Android may block a
+ * background service restart. It improves recovery chances but cannot guarantee continuous uptime.
  */
 class HeartbeatReceiver : BroadcastReceiver() {
 
@@ -23,17 +21,27 @@ class HeartbeatReceiver : BroadcastReceiver() {
         val settings = VigilSettings(context)
         if (!settings.hasLockCode) return
         if (settings.serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
-            // No service in this mode: take one pass at Telegram here, so commands arrive within
-            // the heartbeat interval instead of never.
+            // No service in this mode: perform one short Telegram poll off the receiver's main
+            // thread. pollOnce uses timeout=0 so this does not hold a broadcast for a long poll.
             val token = settings.telegramBotToken
             if (token.isNotEmpty()) {
-                runCatching { com.deeper.vigil.net.TelegramBot(context, token).pollOnce() }
+                val pendingResult = goAsync()
+                Thread({
+                    try {
+                        runCatching { com.deeper.vigil.net.TelegramBot(context, token).pollOnce() }
+                    } finally {
+                        pendingResult.finish()
+                    }
+                }, "vigil-scheduled-poll").apply {
+                    isDaemon = true
+                    start()
+                }
             }
             return
         }
         if (VigilService.isRunning()) return
         settings.serviceRestarts = settings.serviceRestarts + 1
-        EventLog(context).add(
+        EventLog(context).tryAdd(
             LogEntry(
                 System.currentTimeMillis(),
                 "الخدمة كانت واقفة",
