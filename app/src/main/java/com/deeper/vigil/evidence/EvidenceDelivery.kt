@@ -83,7 +83,7 @@ object EvidenceDelivery {
             try {
                 if (telegramTarget != null && telegramTarget !in record.deliveredTargets && telegramTarget !in record.permanentlyFailedTargets) {
                     try {
-                        sendDocument(token, chatId, file, record)
+                        sendMedia(token, chatId, file, record)
                         store.markTargetDelivered(record.id, telegramTarget)
                     } catch (error: TelegramPermanentFailureException) {
                         lastError = error.message ?: "Telegram permanently rejected this evidence"
@@ -100,7 +100,7 @@ object EvidenceDelivery {
                             from = settings.smtpUser,
                             appPassword = settings.smtpPassword,
                             recipients = emailRecipients,
-                            title = "ملف دليل جديد",
+                            title = "VIGIL - SECURITY EVIDENCE ALERT",
                             detail = "اتحفظ ملف دليل على التليفون واترفق مع الرسالة دي.\nالحدث: ${record.eventId}\nالنوع: ${record.mediaType.mimeType}\nآخر موقع معروف: ${record.location.ifBlank { "مش متاح" }}",
                             attachment = EmailAttachment(
                                 file = file,
@@ -163,9 +163,20 @@ object EvidenceDelivery {
         )
     }
 
-    private fun sendDocument(token: String, chatId: String, file: File, record: EvidenceRecord) {
-        val boundary = "Vigil-${UUID.randomUUID()}"
-        val connection = (URL("https://api.telegram.org/bot$token/sendDocument")
+    private fun sendMedia(token: String, chatId: String, file: File, record: EvidenceRecord) {
+        // Telegram uses dedicated photo/video methods. Large photos fall back to documents.
+        val (method, fieldName) = when (record.mediaType) {
+            EvidenceMediaType.IMAGE_JPEG, EvidenceMediaType.IMAGE_PNG, EvidenceMediaType.IMAGE_WEBP ->
+                if (file.length() <= MAX_TELEGRAM_PHOTO_BYTES) "sendPhoto" to "photo"
+                else "sendDocument" to "document"
+            EvidenceMediaType.VIDEO_MP4 -> "sendVideo" to "video"
+            else -> "sendDocument" to "document"
+        }
+        if (record.mediaType == EvidenceMediaType.VIDEO_MP4 && file.length() > MAX_TELEGRAM_VIDEO_BYTES) {
+            throw TelegramPermanentFailureException("Telegram video exceeds the 50 MiB upload limit")
+        }
+        val boundary = "Vigil-\${UUID.randomUUID()}"
+        val connection = (URL("https://api.telegram.org/bot$token/$method")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -173,7 +184,6 @@ object EvidenceDelivery {
             readTimeout = 90_000
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         }
-
         try {
             connection.outputStream.buffered().use { output ->
                 fun field(name: String, value: String) {
@@ -182,28 +192,19 @@ object EvidenceDelivery {
                     output.write(value.toByteArray(Charsets.UTF_8))
                     output.write("\r\n".toByteArray())
                 }
-
                 field("chat_id", chatId)
-                field(
-                    "caption",
-                    "Vigil evidence\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}\nLast known location: ${record.location.ifBlank { "Unavailable" }}",
-                )
+                field("caption", "VIGIL SECURITY ALERT\nEvent: \${record.eventId}\nCaptured: \${record.createdAt}\nSource: \${record.source}\nMedia: \${record.mediaType.mimeType}\nDevice: \${android.os.Build.MODEL ?: "Unknown"}\nLocation: \${record.location.ifBlank { "Unavailable" }}")
                 output.write("--$boundary\r\n".toByteArray())
-                val uploadFileName = "${record.id}.${record.mediaType.extension}"
-                output.write(
-                    "Content-Disposition: form-data; name=\"document\"; filename=\"$uploadFileName\"\r\n".toByteArray()
-                )
-                output.write("Content-Type: ${record.mediaType.mimeType}\r\n\r\n".toByteArray())
+                val uploadFileName = "\${record.id}.\${record.mediaType.extension}"
+                output.write("Content-Disposition: form-data; name=\"$fieldName\"; filename=\"$uploadFileName\"\r\n".toByteArray())
+                output.write("Content-Type: \${record.mediaType.mimeType}\r\n\r\n".toByteArray())
                 file.inputStream().buffered().use { input -> input.copyTo(output) }
                 output.write("\r\n--$boundary--\r\n".toByteArray())
                 output.flush()
             }
-
             val code = connection.responseCode
             val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()
-                ?.use { it.readText() }
-                .orEmpty()
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
             val payload = runCatching { JSONObject(response) }.getOrNull()
             val ok = payload?.optBoolean("ok", false) == true
             val apiCode = payload?.optInt("error_code", code) ?: code
@@ -217,6 +218,9 @@ object EvidenceDelivery {
             connection.disconnect()
         }
     }
+
+    private const val MAX_TELEGRAM_PHOTO_BYTES = 10L * 1024L * 1024L
+    private const val MAX_TELEGRAM_VIDEO_BYTES = 50L * 1024L * 1024L
 }
 
 data class EvidenceDeliverySummary(
