@@ -229,6 +229,10 @@ class VigilSettings(context: Context) {
         get() = prefs.getBoolean(KEY_PENDING_CAPTURE, false)
         set(value) = prefs.edit().putBoolean(KEY_PENDING_CAPTURE, value).apply()
 
+    var pendingCaptureSteps: Set<String>
+        get() = prefs.getStringSet(KEY_PENDING_STEPS, emptySet()).orEmpty()
+        set(value) = prefs.edit().putStringSet(KEY_PENDING_STEPS, value).apply()
+
     var lastCaptureAt: Long
         get() = prefs.getLong(KEY_LAST_CAPTURE, 0L)
         set(value) = prefs.edit().putLong(KEY_LAST_CAPTURE, value).apply()
@@ -270,5 +274,6 @@ class VigilSettings(context: Context) {
         const val KEY_CAPTURE_AUDIO = "capture_audio"
         const val KEY_LAST_CAPTURE = "last_capture_at"
         const val KEY_PENDING_CAPTURE = "pending_capture"
+        const val KEY_PENDING_STEPS = "pending_capture_steps"
     }
 }

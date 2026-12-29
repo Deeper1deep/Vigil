@@ -50,12 +50,15 @@ class CaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
+        val onlySteps = intent?.getStringArrayListExtra(EXTRA_STEPS)
+            ?.mapNotNull { runCatching { CapturePolicy.Step.valueOf(it) }.getOrNull() }
+            ?.takeIf { it.isNotEmpty() }
         startForegroundWithType()
         if (running) return START_NOT_STICKY
         running = true
         executor.execute {
             try {
-                runCapture(force)
+                runCapture(force, onlySteps)
             } finally {
                 running = false
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -87,20 +90,22 @@ class CaptureService : Service() {
         }
     }
 
-    private fun runCapture(force: Boolean) {
+    private fun runCapture(force: Boolean, onlySteps: List<CapturePolicy.Step>? = null) {
         val settings = VigilSettings(this)
         val now = System.currentTimeMillis()
         if (!CapturePolicy.shouldRun(now, settings.lastCaptureAt, force)) return
-        val plan = CapturePolicy.plan(settings.capturePhotos, settings.captureVideos, settings.captureAudio)
+        val plan = onlySteps ?: CapturePolicy.plan(settings.capturePhotos, settings.captureVideos, settings.captureAudio)
         if (plan.isEmpty()) return
         if (!force) settings.lastCaptureAt = now
         val eventId = "capture-$now"
         val store = EvidenceStore(this)
         var saved = 0
+        val failed = mutableListOf<CapturePolicy.Step>()
         for (step in plan) {
             val result = runCatching { captureStep(step) }
             val file = result.getOrNull()
             if (file == null || !file.isFile || file.length() == 0L) {
+                failed += step
                 log("تعذر تسجيل دليل", "${stepLabel(step)}: ${result.exceptionOrNull()?.message ?: "ملف فاضي"}")
                 file?.delete()
                 continue
@@ -110,18 +115,25 @@ class CaptureService : Service() {
                 saved++
                 log("اتسجل دليل", stepLabel(step))
             } catch (error: Exception) {
+                failed += step
                 log("تعذر حفظ دليل", "${stepLabel(step)}: ${error.message}")
             } finally {
                 file.delete()
             }
         }
         if (saved > 0) {
-            settings.pendingCapture = false
             runCatching { EvidenceDelivery.deliverPending(applicationContext) }
-        } else if (!force) {
-            // Locked keyguard / background restrictions can block every step; retry on unlock.
+        }
+        if (failed.isNotEmpty() && onlySteps == null) {
+            // Keyguard blocks the camera while locked (audio still works): keep the
+            // failed steps pending and finish them as soon as the phone is unlocked.
             settings.pendingCapture = true
-            settings.lastCaptureAt = 0L
+            settings.pendingCaptureSteps = failed.map { it.name }.toSet()
+            if (saved == 0) settings.lastCaptureAt = 0L
+            log("أدلة معلقة", "هيتكمل تسجيل ${failed.size} دليل أول ما التليفون يتفتح")
+        } else {
+            settings.pendingCapture = false
+            settings.pendingCaptureSteps = emptySet()
         }
     }
 
@@ -342,11 +354,18 @@ class CaptureService : Service() {
         private const val CHANNEL_ID = "vigil_capture"
         private const val NOTIFICATION_ID = 4207
         private const val EXTRA_FORCE = "force"
+        private const val EXTRA_STEPS = "steps"
 
         /** Best-effort start; if Android blocks the background start, post a tap-to-start alert. */
         fun start(context: Context, force: Boolean = false) {
             val intent = Intent(context, CaptureService::class.java)
                 .putExtra(EXTRA_FORCE, force)
+            if (force) {
+                val steps = com.deeper.vigil.data.VigilSettings(context).pendingCaptureSteps
+                if (steps.isNotEmpty()) {
+                    intent.putStringArrayListExtra(EXTRA_STEPS, ArrayList(steps))
+                }
+            }
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (error: Exception) {
