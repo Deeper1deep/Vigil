@@ -32,4 +32,4 @@ Never commit keystores, passwords, bot tokens, SMTP credentials, or the full fin
 - [ ] Verify camera permission denial, camera unavailable, storage exhaustion, process interruption, reboot, and network restoration.
 - [ ] Verify Android camera/microphone privacy indicators and foreground notification are visible throughout capture.
 - [ ] Verify no camera capture is initiated while the owner has disabled the feature.
-- [ ] Validate simultaneous front/rear camera support and concurrent capture on representative hardware; this branch currently retains sequential capture and must not claim concurrency.
+- [ ] Validate sequential front/rear photo and 10-second video capture on representative physical hardware; this branch intentionally does not claim simultaneous front/rear capture.
