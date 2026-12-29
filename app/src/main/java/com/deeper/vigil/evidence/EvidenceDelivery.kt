@@ -175,7 +175,7 @@ object EvidenceDelivery {
         if (record.mediaType == EvidenceMediaType.VIDEO_MP4 && file.length() > MAX_TELEGRAM_VIDEO_BYTES) {
             throw TelegramPermanentFailureException("Telegram video exceeds the 50 MiB upload limit")
         }
-        val boundary = "Vigil-\${UUID.randomUUID()}"
+        val boundary = "Vigil-${UUID.randomUUID()}"
         val connection = (URL("https://api.telegram.org/bot$token/$method")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
@@ -193,11 +193,11 @@ object EvidenceDelivery {
                     output.write("\r\n".toByteArray())
                 }
                 field("chat_id", chatId)
-                field("caption", "VIGIL SECURITY ALERT\nEvent: \${record.eventId}\nCaptured: \${record.createdAt}\nSource: \${record.source}\nMedia: \${record.mediaType.mimeType}\nDevice: \${android.os.Build.MODEL ?: "Unknown"}\nLocation: \${record.location.ifBlank { "Unavailable" }}")
+                field("caption", "VIGIL SECURITY ALERT\nEvent: ${record.eventId}\nCaptured: ${record.createdAt}\nSource: ${record.source}\nMedia: ${record.mediaType.mimeType}\nDevice: ${android.os.Build.MODEL ?: "Unknown"}\nLocation: ${record.location.ifBlank { "Unavailable" }}")
                 output.write("--$boundary\r\n".toByteArray())
-                val uploadFileName = "\${record.id}.\${record.mediaType.extension}"
+                val uploadFileName = "${record.id}.${record.mediaType.extension}"
                 output.write("Content-Disposition: form-data; name=\"$fieldName\"; filename=\"$uploadFileName\"\r\n".toByteArray())
-                output.write("Content-Type: \${record.mediaType.mimeType}\r\n\r\n".toByteArray())
+                output.write("Content-Type: ${record.mediaType.mimeType}\r\n\r\n".toByteArray())
                 file.inputStream().buffered().use { input -> input.copyTo(output) }
                 output.write("\r\n--$boundary--\r\n".toByteArray())
                 output.flush()
