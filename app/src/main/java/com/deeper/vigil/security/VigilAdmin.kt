@@ -13,8 +13,8 @@ import com.deeper.vigil.notify.AlertDispatcher
  *
  * This only observes PIN/password/pattern events that Android exposes to an active device
  * administrator with the watch-login policy. It does not read credentials or observe biometric
- * failures. At the threshold it asks CaptureService to record evidence; Android may refuse a
- * background camera start, in which case a tap-to-start notification is posted instead.
+ * failures. After the first reported failed attempt it asks CaptureService to record evidence;
+ * Android may refuse a background camera start, in which case a tap-to-start notification is posted.
  */
 class VigilAdmin : DeviceAdminReceiver() {
 
@@ -31,8 +31,8 @@ class VigilAdmin : DeviceAdminReceiver() {
         if (count >= IntruderAttemptTracker.DEFAULT_THRESHOLD) {
             AlertDispatcher.dispatch(
                 context = context,
-                title = "محاولات متكررة لفتح قفل Android",
-                detail = "تم رصد ${count} محاولتين فاشلتين لفتح قفل Android خلال عشر دقائق.",
+                title = "محاولة فاشلة لفتح قفل Android",
+                detail = "تم رصد محاولة واحدة فاشلة لفتح قفل Android.",
                 actor = "شاشة قفل Android",
             )
             CaptureService.start(context, force = false)
@@ -46,8 +46,8 @@ class VigilAdmin : DeviceAdminReceiver() {
         val event = tracker(context).recordSuccessfulUnlock() ?: return
         AlertDispatcher.dispatch(
             context = context,
-            title = "دخول ناجح بعد محاولات فاشلة",
-            detail = "تم فتح قفل Android بنجاح بعد ${event.failedAttempts} محاولات فاشلة خلال نافذة المراقبة. أول محاولة: ${event.firstFailureAt}، ووقت الفتح: ${event.unlockedAt}.",
+            title = "دخول ناجح بعد محاولة فاشلة",
+            detail = "تم فتح قفل Android بنجاح بعد ${event.failedAttempts} محاولة فاشلة خلال نافذة المراقبة. أول محاولة: ${event.firstFailureAt}، ووقت الفتح: ${event.unlockedAt}.",
             actor = "شاشة قفل Android",
         )
     }
