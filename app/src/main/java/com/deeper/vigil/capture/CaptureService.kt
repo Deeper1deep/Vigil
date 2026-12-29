@@ -33,6 +33,7 @@ import com.deeper.vigil.evidence.EvidenceStore
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,10 +46,20 @@ class CaptureService : Service() {
 
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var running = false
+    @Volatile private var stopRequested = false
+    @Volatile private var captureTask: Future<*>? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopRequested = true
+            captureTask?.cancel(true)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        stopRequested = false
         val force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
         val onlySteps = intent?.getStringArrayListExtra(EXTRA_STEPS)
             ?.mapNotNull { runCatching { CapturePolicy.Step.valueOf(it) }.getOrNull() }
@@ -56,7 +67,7 @@ class CaptureService : Service() {
         startForegroundWithType()
         if (running) return START_NOT_STICKY
         running = true
-        executor.execute {
+        captureTask = executor.submit {
             try {
                 runCapture(force, onlySteps)
             } finally {
@@ -73,11 +84,13 @@ class CaptureService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "حماية Vigil", NotificationManager.IMPORTANCE_LOW)
         )
+        val stopIntent = PendingIntent.getService(this, 4208, Intent(this, CaptureService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("Vigil بيحمي تليفونك")
-            .setContentText("بيسجل أدلة محاولة الفتح")
+            .setContentTitle("Vigil evidence capture")
+            .setContentText("Camera capture is active. Tap Stop to end it immediately.")
             .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(
@@ -103,6 +116,7 @@ class CaptureService : Service() {
         var saved = 0
         val failed = mutableListOf<CapturePolicy.Step>()
         for (step in plan) {
+            if (stopRequested || Thread.currentThread().isInterrupted) break
             val result = runCatching { captureStep(step) }
             val file = result.getOrNull()
             if (file == null || !file.isFile || file.length() == 0L) {
@@ -122,6 +136,7 @@ class CaptureService : Service() {
                 file.delete()
             }
         }
+        if (stopRequested) return
         if (saved > 0) {
             runCatching { EvidenceDelivery.deliverPending(applicationContext) }
         }
@@ -354,6 +369,7 @@ class CaptureService : Service() {
     companion object {
         private const val CHANNEL_ID = "vigil_capture"
         private const val NOTIFICATION_ID = 4207
+        private const val ACTION_STOP = "com.deeper.vigil.action.STOP_CAPTURE"
         private const val EXTRA_FORCE = "force"
         private const val EXTRA_STEPS = "steps"
 
