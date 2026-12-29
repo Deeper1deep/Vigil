@@ -36,7 +36,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Owner-enabled intruder capture: front+back photo, front+back 15s video, 10s audio,
+ * Owner-enabled intruder capture: front+back photo, front+back 10s video, 10s audio,
  * sequentially. Each file is encrypted into EvidenceStore and queued for Telegram/email.
  * Runs as a visible foreground service (camera|microphone) as Android requires; if the
  * system refuses a background start, a tap-to-start notification is posted instead.
@@ -94,6 +94,7 @@ class CaptureService : Service() {
         val settings = VigilSettings(this)
         val now = System.currentTimeMillis()
         if (!CapturePolicy.shouldRun(now, settings.lastCaptureAt, force)) return
+        if (!settings.dualCameraEvidenceEnabled) return
         val plan = onlySteps ?: CapturePolicy.plan(settings.capturePhotos, settings.captureVideos, settings.captureAudio)
         if (plan.isEmpty()) return
         if (!force) settings.lastCaptureAt = now
@@ -111,7 +112,7 @@ class CaptureService : Service() {
                 continue
             }
             try {
-                store.importFromFile(file, mediaTypeOf(step), eventId, "intruder_capture")
+                store.importFromFile(file, mediaTypeOf(step), eventId, step.name.lowercase())
                 saved++
                 log("اتسجل دليل", stepLabel(step))
             } catch (error: Exception) {
@@ -140,8 +141,8 @@ class CaptureService : Service() {
     private fun stepLabel(step: CapturePolicy.Step): String = when (step) {
         CapturePolicy.Step.FRONT_PHOTO -> "صورة أمامية"
         CapturePolicy.Step.BACK_PHOTO -> "صورة خلفية"
-        CapturePolicy.Step.FRONT_VIDEO -> "فيديو أمامي 15 ثانية"
-        CapturePolicy.Step.BACK_VIDEO -> "فيديو خلفي 15 ثانية"
+        CapturePolicy.Step.FRONT_VIDEO -> "فيديو أمامي 10 ثواني"
+        CapturePolicy.Step.BACK_VIDEO -> "فيديو خلفي 10 ثواني"
         CapturePolicy.Step.AUDIO -> "تسجيل صوت 10 ثواني"
     }
 

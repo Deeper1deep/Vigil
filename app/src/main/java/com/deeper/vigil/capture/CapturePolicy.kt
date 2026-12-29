@@ -1,8 +1,8 @@
 package com.deeper.vigil.capture
 
-/** Owner capture spec: front+back photo, front+back 15s video, then 10s audio. */
+/** Owner capture spec: front+back photo, front+back 10s video, then 10s audio. */
 object CapturePolicy {
-    const val VIDEO_SECONDS = 15
+    const val VIDEO_SECONDS = 10
     const val AUDIO_SECONDS = 10
     const val COOLDOWN_MS = 5 * 60 * 1000L
 
