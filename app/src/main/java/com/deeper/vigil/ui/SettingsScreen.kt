@@ -440,9 +440,13 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     )
                 })
                 Spacer(Modifier.height(8.dp))
-                PrimaryButton(text = "جرّب التصوير دلوقتي", onClick = {
-                    com.deeper.vigil.capture.CaptureService.start(context, force = true)
-                })
+                if (dualEvidenceEnabled) {
+                    PrimaryButton(text = "جرّب التصوير دلوقتي", onClick = {
+                        com.deeper.vigil.capture.CaptureService.start(context, force = true)
+                    })
+                } else {
+                    Text("فعّل Dual Camera Evidence أولاً لتشغيل اختبار التصوير.", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
