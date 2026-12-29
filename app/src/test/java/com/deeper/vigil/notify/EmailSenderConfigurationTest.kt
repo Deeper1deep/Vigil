@@ -104,6 +104,69 @@ class EmailSenderConfigurationTest {
         org.junit.Assert.assertEquals("", normalizeGmailAppPassword("   "))
     }
 
+    @Test
+    fun groupedEvidenceTotalOverCapIsRejectedBeforeNetwork() {
+        val file = File.createTempFile("vigil-email-test", ".mp4")
+        try {
+            RandomAccessFile(file, "rw").use {
+                it.setLength(EmailSender.MAX_ATTACHMENT_BYTES - 10)
+            }
+            try {
+                EmailSender.sendEvidence(
+                    "device@example.com",
+                    "app-password",
+                    listOf("owner@example.com"),
+                    "subject",
+                    "plain",
+                    "<html></html>",
+                    inlineImages = listOf(
+                        EmailInlineImage(
+                            cid = "vigil-preview-1-1",
+                            mimeType = "image/gif",
+                            bytes = ByteArray(64),
+                            fileName = "preview-1.gif",
+                        )
+                    ),
+                    attachments = listOf(EmailAttachment(file, "video/mp4")),
+                )
+                fail("Expected attachments plus previews over the cap to be rejected")
+            } catch (_: EmailAttachmentTooLargeException) {
+                // Chunking in EvidenceDelivery keeps real events under the cap.
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun inlineImageCidInjectionIsRejectedBeforeNetwork() {
+        val file = File.createTempFile("vigil-email-test", ".jpg")
+        try {
+            file.writeBytes(byteArrayOf(1))
+            assertInvalid {
+                EmailSender.sendEvidence(
+                    "device@example.com",
+                    "app-password",
+                    listOf("owner@example.com"),
+                    "subject",
+                    "plain",
+                    "<html></html>",
+                    inlineImages = listOf(
+                        EmailInlineImage(
+                            cid = "x\r\nX-Injected: true",
+                            mimeType = "image/jpeg",
+                            bytes = byteArrayOf(1),
+                            fileName = "preview-1.jpg",
+                        )
+                    ),
+                    attachments = listOf(EmailAttachment(file, "image/jpeg")),
+                )
+            }
+        } finally {
+            file.delete()
+        }
+    }
+
     private fun assertInvalid(block: () -> Unit) {
         try {
             block()

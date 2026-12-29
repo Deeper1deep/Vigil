@@ -19,6 +19,22 @@ data class EmailAttachment(
     val fileName: String = file.name,
 )
 
+/** Inline image referenced from the HTML as cid:[cid] (evidence previews). */
+data class EmailInlineImage(
+    val cid: String,
+    val mimeType: String,
+    val bytes: ByteArray,
+    val fileName: String,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is EmailInlineImage && cid == other.cid && mimeType == other.mimeType &&
+            fileName == other.fileName && bytes.contentEquals(other.bytes)
+
+    override fun hashCode(): Int =
+        31 * (31 * (31 * cid.hashCode() + mimeType.hashCode()) + fileName.hashCode()) +
+            bytes.contentHashCode()
+}
+
 /**
  * Minimal SMTP over TLS for Gmail app passwords.
  * Attachments are streamed in small Base64 chunks so large evidence files are not loaded in RAM.
@@ -40,6 +56,7 @@ object EmailSender {
     // Conservative raw-file ceiling: Base64 adds ~33%, plus MIME headers and message body.
     const val MAX_ATTACHMENT_BYTES = 17L * 1024L * 1024L
     private val MIME_TYPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*/[A-Za-z0-9][A-Za-z0-9._+-]*$")
+    private val CID_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
     fun send(
         from: String,
@@ -49,7 +66,15 @@ object EmailSender {
         detail: String,
         atMillis: Long = System.currentTimeMillis(),
     ) {
-        sendInternal(from, appPassword, recipients, title, detail, atMillis, null)
+        val device = android.os.Build.MODEL ?: "جهازك"
+        sendInternal(
+            from, appPassword, recipients,
+            subject = EmailTemplate.subject(title),
+            plain = EmailTemplate.plainText(title, detail, atMillis, device),
+            html = EmailTemplate.html(title, detail, atMillis, device),
+            inlineImages = emptyList(),
+            attachments = emptyList(),
+        )
     }
 
     fun sendWithAttachment(
@@ -61,32 +86,83 @@ object EmailSender {
         attachment: EmailAttachment,
         atMillis: Long = System.currentTimeMillis(),
     ) {
-        require(attachment.file.isFile) { "Attachment file does not exist" }
-        if (attachment.file.length() > MAX_ATTACHMENT_BYTES) {
+        validateAttachments(listOf(attachment), emptyList())
+        val device = android.os.Build.MODEL ?: "جهازك"
+        sendInternal(
+            from, appPassword, recipients,
+            subject = EmailTemplate.subject(title),
+            plain = EmailTemplate.plainText(title, detail, atMillis, device),
+            html = EmailTemplate.html(title, detail, atMillis, device),
+            inlineImages = emptyList(),
+            attachments = listOf(attachment),
+        )
+    }
+
+    /**
+     * One grouped evidence email: caller-built subject/plain/HTML card, inline
+     * preview images (cid:) and every file of the event attached. Total raw
+     * attachments + previews must stay under [MAX_ATTACHMENT_BYTES]; the
+     * caller chunks larger events into several grouped emails.
+     */
+    fun sendEvidence(
+        from: String,
+        appPassword: String,
+        recipients: List<String>,
+        subject: String,
+        plainText: String,
+        html: String,
+        inlineImages: List<EmailInlineImage>,
+        attachments: List<EmailAttachment>,
+    ) {
+        require(attachments.isNotEmpty()) { "Evidence email needs at least one attachment" }
+        validateAttachments(attachments, inlineImages)
+        sendInternal(from, appPassword, recipients, subject, plainText, html, inlineImages, attachments)
+    }
+
+    private fun validateAttachments(
+        attachments: List<EmailAttachment>,
+        inlineImages: List<EmailInlineImage>,
+    ) {
+        var totalBytes = 0L
+        for (attachment in attachments) {
+            require(attachment.file.isFile) { "Attachment file does not exist" }
+            require(attachment.file.length() > 0L) { "Attachment file is empty" }
+            require(attachment.mimeType.matches(MIME_TYPE_PATTERN)) {
+                "Attachment MIME type is invalid"
+            }
+            totalBytes += attachment.file.length()
+        }
+        for (image in inlineImages) {
+            require(image.cid.matches(CID_PATTERN)) { "Inline image CID is invalid" }
+            require(image.mimeType.matches(MIME_TYPE_PATTERN)) {
+                "Inline image MIME type is invalid"
+            }
+            require(image.bytes.isNotEmpty()) { "Inline image is empty" }
+            totalBytes += image.bytes.size
+        }
+        if (totalBytes > MAX_ATTACHMENT_BYTES) {
             throw EmailAttachmentTooLargeException(
                 "Email attachments must be 17 MiB or smaller; use Telegram for larger evidence files"
             )
         }
-        require(attachment.file.length() > 0L) { "Attachment file is empty" }
-        require(attachment.mimeType.matches(MIME_TYPE_PATTERN)) { "Attachment MIME type is invalid" }
-        sendInternal(from, appPassword, recipients, title, detail, atMillis, attachment)
     }
 
     private fun sendInternal(
         from: String,
         appPassword: String,
         recipients: List<String>,
-        title: String,
-        detail: String,
-        atMillis: Long,
-        attachment: EmailAttachment?,
+        subject: String,
+        plain: String,
+        html: String,
+        inlineImages: List<EmailInlineImage>,
+        attachments: List<EmailAttachment>,
     ) {
         val safeFrom = validateAddress(from, "sender")
         val normalizedPassword = normalizeGmailAppPassword(appPassword)
         require(normalizedPassword.isNotEmpty()) { "Gmail app password is not configured" }
         require(recipients.isNotEmpty()) { "At least one email recipient is required" }
         val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
-        val safeSubject = headerSafe(EmailTemplate.subject(title))
+        val safeSubject = headerSafe(subject)
         val rawSocket = Socket()
         try {
             rawSocket.connect(InetSocketAddress(HOST, PORT), 15_000)
@@ -148,9 +224,6 @@ object EmailSender {
                 command("DATA")
                 expect("354")
 
-                val device = android.os.Build.MODEL ?: "جهازك"
-                val plain = EmailTemplate.plainText(title, detail, atMillis, device)
-                val html = EmailTemplate.html(title, detail, atMillis, device)
                 val relatedBoundary = "VigilRel_${UUID.randomUUID().toString().replace("-", "")}"
                 val altBoundary = "VigilAlt_${UUID.randomUUID().toString().replace("-", "")}"
 
@@ -176,6 +249,14 @@ object EmailSender {
                         writer.write(line)
                         writer.write("\r\n")
                     }
+                    for (image in inlineImages) {
+                        writer.write("--$relatedBoundary\r\n")
+                        writer.write("Content-Type: ${image.mimeType}; name=\"${safeFileName(image.fileName)}\"\r\n")
+                        writer.write("Content-Transfer-Encoding: base64\r\n")
+                        writer.write("Content-ID: <${image.cid}>\r\n")
+                        writer.write("Content-Disposition: inline; filename=\"${safeFileName(image.fileName)}\"\r\n\r\n")
+                        writeBase64(image.bytes, writer)
+                    }
                     writer.write("--$relatedBoundary--\r\n")
                 }
 
@@ -183,24 +264,26 @@ object EmailSender {
                 writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
                 writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
                 writer.write("MIME-Version: 1.0\r\n")
-                if (attachment == null) {
+                if (attachments.isEmpty()) {
                     writeRelatedPart()
                 } else {
                     val boundary = "Vigil_${UUID.randomUUID().toString().replace("-", "")}"
                     writer.write("Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n\r\n")
                     writer.write("--$boundary\r\n")
                     writeRelatedPart()
-                    writer.write("\r\n--$boundary\r\n")
-                    writer.write("Content-Type: ${attachment.mimeType}; name=\"${safeFileName(attachment.fileName)}\"\r\n")
-                    writer.write("Content-Disposition: attachment; filename=\"${safeFileName(attachment.fileName)}\"\r\n")
-                    writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
-                    attachment.file.inputStream().buffered().use { input ->
-                        val buffer = ByteArray(57)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            writer.write(Base64.encodeToString(buffer.copyOf(count), Base64.NO_WRAP))
-                            writer.write("\r\n")
+                    for (attachment in attachments) {
+                        writer.write("\r\n--$boundary\r\n")
+                        writer.write("Content-Type: ${attachment.mimeType}; name=\"${safeFileName(attachment.fileName)}\"\r\n")
+                        writer.write("Content-Disposition: attachment; filename=\"${safeFileName(attachment.fileName)}\"\r\n")
+                        writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                        attachment.file.inputStream().buffered().use { input ->
+                            val buffer = ByteArray(57)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                writer.write(Base64.encodeToString(buffer.copyOf(count), Base64.NO_WRAP))
+                                writer.write("\r\n")
+                            }
                         }
                     }
                     writer.write("\r\n--$boundary--\r\n")

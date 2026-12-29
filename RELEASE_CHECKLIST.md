@@ -28,7 +28,7 @@ Never commit keystores, passwords, bot tokens, SMTP credentials, or the full fin
 - [ ] Verify front and rear videos are each 10 seconds on physical devices.
 - [ ] Verify Telegram uses sendPhoto for eligible photos, sendVideo for MP4 videos, and document fallback for photos above Telegram's photo limit.
 - [ ] Verify Telegram upload failures retry without resending already-delivered destinations.
-- [ ] Verify email subject is `VIGIL - SECURITY EVIDENCE ALERT`, metadata is present, and oversized attachments leave evidence stored while the email target is classified appropriately.
+- [ ] Verify one grouped email per capture event: Arabic subject («تنبيه Vigil: أدلة محاولة فتح — N ملفات»), inline photo/GIF previews render in Gmail, all files attached with readable names, no raw epoch/UUID in subject/body/filenames, and oversized events split into «جزء X من Y» parts while a single oversized file leaves evidence stored and the email target classified appropriately without blocking the rest of the event.
 - [ ] Verify camera permission denial, camera unavailable, storage exhaustion, process interruption, reboot, and network restoration.
 - [ ] Verify Android camera/microphone privacy indicators and foreground notification are visible throughout capture.
 - [ ] Verify no camera capture is initiated while the owner has disabled the feature.
