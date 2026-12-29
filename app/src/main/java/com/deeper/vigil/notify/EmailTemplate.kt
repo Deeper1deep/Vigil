@@ -114,6 +114,115 @@ object EmailTemplate {
 """.trim()
     }
 
+    /** e.g. «تنبيه Vigil: أدلة محاولة فتح — 5 ملفات» (+ «جزء 1 من 2» when split). */
+    fun evidenceSubject(title: String, fileCount: Int, part: Int = 1, parts: Int = 1): String {
+        val files = when (fileCount) {
+            1 -> "ملف واحد"
+            2 -> "ملفين"
+            else -> "$fileCount ملفات"
+        }
+        val partNote = if (parts > 1) " — جزء $part من $parts" else ""
+        return "تنبيه Vigil: $title — $files$partNote"
+    }
+
+    fun evidencePlainText(card: EvidenceEmailCard): String = buildString {
+        append("Vigil — ").append(card.title).append("\n\n")
+        card.items.forEachIndexed { index, item ->
+            append("${index + 1}. ").append(item.label)
+                .append(" (").append(item.fileName)
+                .append("، ").append(item.sizeLabel).append(")\n")
+        }
+        append("\nالوقت: ").append(formatTime(card.atMillis)).append("\n")
+        append("الجهاز: ").append(card.device).append("\n")
+        if (card.mapsUrl != null) {
+            append("الموقع: ").append(card.mapsUrl).append("\n")
+        }
+        append("\nرسالة تلقائية من تطبيق Vigil على تليفونك. لو مش انت اللي طلبت ده، راجع إعدادات الحماية فورًا.")
+    }
+
+    /**
+     * Grouped evidence card: one email per capture event, previews inline via
+     * cid: (Gmail strips <video>, so videos preview as animated GIFs and the
+     * full file rides as an attachment). Tables instead of flex because mail
+     * clients render them reliably.
+     */
+    fun evidenceHtml(card: EvidenceEmailCard): String {
+        val badgeColor = if (card.intruder) "#ff7b7b" else "#4D8DFF"
+        val badgeBg = if (card.intruder) "rgba(255,77,77,.16)" else "rgba(77,141,255,.15)"
+        val strip = if (card.sequence.isEmpty()) {
+            ""
+        } else {
+            val cells = card.sequence.joinToString("") { step ->
+                val border = if (step.present) "#73D9E8" else "#2A3648"
+                val color = if (step.present) "#73D9E8" else "#63718A"
+                val mark = if (step.present) "✓" else "—"
+                """<td style="width:20%;padding:2px"><div style="border:1px solid $border;border-radius:10px;padding:7px 2px;text-align:center;font-size:10.5px;color:$color;line-height:1.6"><div style="font-size:14px;font-weight:800">$mark</div>${escape(step.label)}</div></td>"""
+            }
+            """<table style="width:100%;border-collapse:collapse;margin:4px 0 6px"><tr>$cells</tr></table>"""
+        }
+        val sections = card.items.joinToString("") { item ->
+            val preview = when {
+                item.previewCid != null -> """
+      <img src="cid:${escape(item.previewCid)}" alt="${escape(item.label)}" style="display:block;width:100%;max-width:512px;border-radius:14px;margin:8px 0 4px">""" +
+                    if (item.previewAnimated) {
+                        """<div style="font-size:12px;color:#93A1B5">معاينة متحركة من أول ثواني — الفيديو الكامل في المرفق تحت</div>"""
+                    } else {
+                        ""
+                    }
+                item.isAudio -> """
+      <div style="background:#0B1018;border:1px solid #2A3648;border-radius:14px;padding:22px 12px;text-align:center;margin:8px 0 4px">
+        <div style="font-size:30px;color:#73D9E8;line-height:1">♪</div>
+        <div style="font-size:12.5px;color:#93A1B5;margin-top:6px">${escape(item.note ?: "التسجيل الصوتي في المرفق تحت")}</div>
+      </div>"""
+                else -> ""
+            }
+            """
+    <div style="padding:14px 24px 4px;border-top:1px solid rgba(255,255,255,.08)">
+      <div style="font-size:16px;font-weight:800">${escape(item.label)}</div>
+      $preview
+      <div dir="ltr" style="background:#0B1018;border:1px solid #2A3648;border-radius:12px;padding:10px 12px;font-size:12.5px;margin:8px 0 10px;text-align:left">📎 ${escape(item.fileName)}<span style="color:#93A1B5"> · ${escape(item.sizeLabel)}</span></div>
+    </div>"""
+        }
+        val locationRow = if (card.mapsUrl != null) {
+            """<tr><td style="padding:9px 0;color:#93A1B5;border-top:1px solid rgba(255,255,255,.08)">الموقع</td><td style="padding:9px 0;text-align:left;border-top:1px solid rgba(255,255,255,.08)"><a href="${escape(card.mapsUrl)}" style="color:#73D9E8;font-weight:700;text-decoration:none">افتح في الخرائط ↗</a></td></tr>"""
+        } else {
+            // No location row at all when unavailable — an "Unavailable" line
+            // only adds noise to an alert the owner reads under stress.
+            ""
+        }
+        return """
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#0B1018">
+<div dir="rtl" style="font-family:system-ui,-apple-system,'Segoe UI',Tahoma,Arial,sans-serif;background:#0B1018;padding:24px 14px;color:#E9F0FA">
+  <div style="max-width:560px;margin:0 auto;background:#131C29;border:1px solid #2A3648;border-radius:16px;overflow:hidden">
+    <div style="padding:28px 24px 18px;text-align:center;border-bottom:1px solid rgba(255,255,255,.08)">
+      <img src="cid:$LOGO_CID" width="72" alt="Vigil" style="display:block;margin:0 auto 10px">
+      <div style="font-size:22px;font-weight:800;letter-spacing:.5px">Vigil</div>
+      <div style="font-size:12px;color:#93A1B5;margin-top:2px">حماية تليفونك على مدار الساعة</div>
+    </div>
+    <div style="padding:22px 24px 10px">
+      <div style="display:inline-block;background:$badgeBg;color:$badgeColor;font-size:12px;font-weight:700;padding:4px 12px;border-radius:999px">${escape(card.badge)}</div>
+      <div style="font-size:20px;font-weight:800;margin:12px 0 8px">${escape(card.title)}</div>
+      $strip
+    </div>
+    $sections
+    <div style="padding:8px 24px 22px">
+      <table style="width:100%;border-collapse:collapse;font-size:13.5px">
+        <tr><td style="padding:9px 0;color:#93A1B5;border-top:1px solid rgba(255,255,255,.08)">الوقت</td><td style="padding:9px 0;text-align:left;border-top:1px solid rgba(255,255,255,.08)">${escape(formatTime(card.atMillis))}</td></tr>
+        <tr><td style="padding:9px 0;color:#93A1B5;border-top:1px solid rgba(255,255,255,.08)">الجهاز</td><td style="padding:9px 0;text-align:left;border-top:1px solid rgba(255,255,255,.08)">${escape(card.device)}</td></tr>
+        $locationRow
+      </table>
+    </div>
+  </div>
+  <div style="max-width:560px;margin:14px auto 0;text-align:center;font-size:11.5px;color:#63718A;line-height:1.7">رسالة تلقائية من تطبيق Vigil على تليفونك.<br>لو مش انت اللي طلبت ده، راجع إعدادات الحماية فورًا.</div>
+</div>
+</body>
+</html>
+""".trim()
+    }
+
     internal fun formatTime(atMillis: Long): String =
         SimpleDateFormat("d MMMM yyyy، h:mm a", Locale.forLanguageTag("ar-EG-u-nu-latn"))
             .format(Date(atMillis))
@@ -124,3 +233,29 @@ object EmailTemplate {
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
 }
+
+/** One step of the capture-sequence strip in the evidence card. */
+data class EvidenceSequenceStep(val label: String, val present: Boolean)
+
+/** One evidence file section inside the grouped email card. */
+data class EvidenceEmailItem(
+    val label: String,
+    val fileName: String,
+    val sizeLabel: String,
+    val previewCid: String? = null,
+    val previewAnimated: Boolean = false,
+    val isAudio: Boolean = false,
+    val note: String? = null,
+)
+
+/** Everything the grouped evidence email renders; built by EvidenceDelivery. */
+data class EvidenceEmailCard(
+    val badge: String,
+    val intruder: Boolean,
+    val title: String,
+    val items: List<EvidenceEmailItem>,
+    val sequence: List<EvidenceSequenceStep> = emptyList(),
+    val atMillis: Long,
+    val device: String,
+    val mapsUrl: String? = null,
+)
