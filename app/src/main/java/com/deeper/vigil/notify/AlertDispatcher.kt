@@ -64,7 +64,6 @@ val appContext = context.applicationContext
                     )
                 )
             }
-            }
             false
         }
         if (!queued || !isOnline(appContext)) return
