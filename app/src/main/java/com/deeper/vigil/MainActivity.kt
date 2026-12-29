@@ -223,6 +223,18 @@ private fun VigilApp() {
     LaunchedEffect(Unit) {
         com.deeper.vigil.evidence.EvidenceDeliveryScheduler.ensureScheduled(context)
         if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
+        // A camera/microphone foreground service can only be created while the owner is
+        // visibly in the app. Opening Vigil (after the lock code) is that moment: arm the
+        // capture service so the next failed-unlock trigger only has to reach it, and run
+        // any steps left pending while it was unarmed (for example after a reboot).
+        val captureSettings = VigilSettings(context)
+        if (captureSettings.dualCameraEvidenceEnabled) {
+            if (captureSettings.pendingCapture) {
+                com.deeper.vigil.capture.CaptureService.start(context, force = true)
+            } else {
+                com.deeper.vigil.capture.CaptureService.arm(context)
+            }
+        }
     }
 
     LaunchedEffect(showOnboarding, tab) {

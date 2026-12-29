@@ -203,7 +203,14 @@ class VigilService : Service() {
                 runCatching { AlertDispatcher.flushQueue(applicationContext) }
                 runCatching {
                     val keyguard = getSystemService(android.app.KeyguardManager::class.java)
-                    if (VigilSettings(applicationContext).pendingCapture && keyguard?.isKeyguardLocked != true) {
+                    // Only an armed capture service can be triggered from here. Creating a
+                    // camera/microphone foreground service from this background ticker is
+                    // refused on Android 14+; unarmed pending steps wait for the owner's
+                    // notification tap or next app open instead of retrying every 2 minutes.
+                    if (VigilSettings(applicationContext).pendingCapture &&
+                        keyguard?.isKeyguardLocked != true &&
+                        com.deeper.vigil.capture.CaptureService.isArmed()
+                    ) {
                         com.deeper.vigil.capture.CaptureService.start(applicationContext, force = true)
                     }
                 }

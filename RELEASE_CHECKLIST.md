@@ -32,4 +32,7 @@ Never commit keystores, passwords, bot tokens, SMTP credentials, or the full fin
 - [ ] Verify camera permission denial, camera unavailable, storage exhaustion, process interruption, reboot, and network restoration.
 - [ ] Verify Android camera/microphone privacy indicators and foreground notification are visible throughout capture.
 - [ ] Verify no camera capture is initiated while the owner has disabled the feature.
+- [ ] Enable the feature and grant camera/microphone permissions; verify the armed foreground-service notification appears, lock the phone, enter the PIN/password wrong twice, and verify the sequence runs in order (front photo, back photo, front 10s video, back 10s video, 10s audio) without unlocking.
+- [ ] Reboot, do not open Vigil, enter the PIN/password wrong twice, and verify the steps queue with a tap-to-capture notification; then open Vigil once and verify it re-arms (and runs any pending steps).
+- [ ] Verify the armed notification Stop action disarms and no capture runs on later failed attempts until the feature is re-armed from the app.
 - [ ] Validate sequential front/rear photo and 10-second video capture on representative physical hardware; this branch intentionally does not claim simultaneous front/rear capture.
