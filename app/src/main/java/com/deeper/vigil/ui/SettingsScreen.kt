@@ -309,6 +309,10 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     settings.smtpUser = smtpUser
                     if (smtpPassword.isNotBlank()) {
                         settings.smtpPassword = smtpPassword
+                        runCatching {
+                            com.deeper.vigil.notify.PendingAlerts(context)
+                                .clearEmailPermanentFailures()
+                        }
                         hasSmtpPassword = true
                         smtpPassword = ""
                     }

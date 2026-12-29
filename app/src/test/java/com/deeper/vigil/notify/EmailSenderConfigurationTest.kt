@@ -91,6 +91,19 @@ class EmailSenderConfigurationTest {
         }
     }
 
+    @Test
+    fun appPasswordSpacesFromGoogleDisplayAreRemoved() {
+        org.junit.Assert.assertEquals(
+            "abcdefghijklmnop",
+            normalizeGmailAppPassword("abcd efgh ijkl mnop"),
+        )
+        org.junit.Assert.assertEquals(
+            "abcdefghijklmnop",
+            normalizeGmailAppPassword("  abcd\tefgh\nijkl mnop  "),
+        )
+        org.junit.Assert.assertEquals("", normalizeGmailAppPassword("   "))
+    }
+
     private fun assertInvalid(block: () -> Unit) {
         try {
             block()

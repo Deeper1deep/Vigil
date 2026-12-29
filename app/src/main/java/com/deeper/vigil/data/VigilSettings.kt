@@ -53,7 +53,7 @@ class VigilSettings(context: Context) {
 
     var smtpPassword: String
         get() = secure.get(KEY_SMTP_PASSWORD)
-        set(value) = secure.put(KEY_SMTP_PASSWORD, value.trim())
+        set(value) = secure.put(KEY_SMTP_PASSWORD, value.filterNot { it.isWhitespace() })
 
     val emailConfigured: Boolean
         get() = alertEmail.isNotEmpty() && smtpUser.isNotEmpty() && smtpPassword.isNotEmpty()

@@ -73,7 +73,7 @@ object AlertDispatcher {
         if (!isOnline(appContext)) return pending.list().isEmpty()
         pending.list().take(MAX_FLUSH_BATCH).forEach { item ->
             val delivered = runCatching {
-                sendToConfiguredDestinations(appContext, item.title, item.detail)
+                sendToConfiguredDestinations(appContext, item)
             }.getOrDefault(false)
             if (delivered) {
                 runCatching { pending.remove(item) }
@@ -86,7 +86,9 @@ object AlertDispatcher {
     }
 
     @Synchronized
-    private fun sendToConfiguredDestinations(context: Context, title: String, detail: String): Boolean {
+    private fun sendToConfiguredDestinations(context: Context, item: PendingAlert): Boolean {
+        val title = item.title
+        val detail = item.detail
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
         val emailRecipients = if (settings.emailConfigured) {
@@ -113,18 +115,27 @@ object AlertDispatcher {
 
         if (emailRecipients.isNotEmpty() && smtpUser.isNotBlank() && smtpPassword.isNotBlank()) {
             hasConfiguredDestination = true
-            runCatching {
-                EmailSender.send(smtpUser, smtpPassword, emailRecipients, title, detail)
-            }.onFailure {
-                allDestinationsDelivered = false
-                log.tryAdd(
-                    LogEntry(
-                        System.currentTimeMillis(),
-                        "الإيميل مابعتش",
-                        it.message.orEmpty(),
-                        smtpUser,
+            if (!item.emailPermanentlyFailed) {
+                runCatching {
+                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, title, detail)
+                }.onFailure { error ->
+                    if (error is EmailPermanentFailureException) {
+                        // Permanent rejection (e.g. 535 bad app password): retrying unchanged
+                        // credentials only spams the log. Keep the alert for other destinations
+                        // and retry email only after the owner saves new credentials.
+                        runCatching { PendingAlerts(context).markEmailPermanentlyFailed(item) }
+                    } else {
+                        allDestinationsDelivered = false
+                    }
+                    log.tryAdd(
+                        LogEntry(
+                            System.currentTimeMillis(),
+                            "الإيميل مابعتش",
+                            error.message.orEmpty(),
+                            smtpUser,
+                        )
                     )
-                )
+                }
             }
         }
 

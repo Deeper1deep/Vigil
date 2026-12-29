@@ -26,6 +26,13 @@ data class EmailAttachment(
 internal fun isPermanentSmtpResponse(reply: String): Boolean =
     reply.take(3).toIntOrNull()?.let { it in 500..599 } ?: false
 
+/**
+ * Google displays app passwords in spaced groups (xxxx xxxx xxxx xxxx); the spaces are
+ * presentation only and must never reach AUTH LOGIN, or Gmail replies 535.
+ */
+internal fun normalizeGmailAppPassword(value: String): String =
+    value.filterNot { it.isWhitespace() }
+
 object EmailSender {
 
     private const val HOST = "smtp.gmail.com"
@@ -66,7 +73,8 @@ object EmailSender {
         attachment: EmailAttachment?,
     ) {
         val safeFrom = validateAddress(from, "sender")
-        require(appPassword.isNotBlank()) { "Gmail app password is not configured" }
+        val normalizedPassword = normalizeGmailAppPassword(appPassword)
+        require(normalizedPassword.isNotEmpty()) { "Gmail app password is not configured" }
         require(recipients.isNotEmpty()) { "At least one email recipient is required" }
         val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
         val safeSubject = headerSafe(subject)
@@ -118,7 +126,7 @@ object EmailSender {
                 expect("334")
                 command(Base64.encodeToString(safeFrom.toByteArray(), Base64.NO_WRAP))
                 expect("334")
-                command(Base64.encodeToString(appPassword.toByteArray(), Base64.NO_WRAP))
+                command(Base64.encodeToString(normalizedPassword.toByteArray(), Base64.NO_WRAP))
                 expect("235")
 
                 command("MAIL FROM:<$safeFrom>")
@@ -182,7 +190,13 @@ object EmailSender {
     private fun smtpFailure(reply: String, expected: String): IOException {
         val responseCode = reply.take(3).toIntOrNull()
         return if (isPermanentSmtpResponse(reply)) {
-            EmailPermanentFailureException("SMTP permanently rejected the request (code ${responseCode ?: "unknown"})")
+            EmailPermanentFailureException(
+                if (responseCode == 535) {
+                    "جوجل رفضت تسجيل الدخول (535). راجع كلمة سر التطبيق واتأكد إن التحقق بخطوتين شغال."
+                } else {
+                    "SMTP permanently rejected the request (code ${responseCode ?: "unknown"})"
+                }
+            )
         } else {
             IOException("SMTP expected $expected but received a temporary or invalid response")
         }

@@ -8,7 +8,13 @@ import org.json.JSONObject
  * Durable queue for alerts that have not reached every currently configured destination.
  * Access is serialized across instances in this process to avoid lost updates.
  */
-data class PendingAlert(val at: Long, val title: String, val detail: String)
+data class PendingAlert(
+    val at: Long,
+    val title: String,
+    val detail: String,
+    /** Email permanently rejected this alert (e.g. SMTP 535); do not retry until credentials change. */
+    val emailPermanentlyFailed: Boolean = false,
+)
 
 class PendingAlerts(context: Context) {
 
@@ -42,6 +48,15 @@ class PendingAlerts(context: Context) {
         save(readItems().toMutableList().apply { remove(item) })
     }
 
+    fun markEmailPermanentlyFailed(item: PendingAlert) = synchronized(LOCK) {
+        save(readItems().map { if (it == item) it.copy(emailPermanentlyFailed = true) else it })
+    }
+
+    /** Called when the owner saves new SMTP credentials, so queued alerts may retry email. */
+    fun clearEmailPermanentFailures() = synchronized(LOCK) {
+        save(readItems().map { it.copy(emailPermanentlyFailed = false) })
+    }
+
     fun clear() = synchronized(LOCK) { save(emptyList()) }
 
     private fun readItems(): List<PendingAlert> = try {
@@ -62,7 +77,7 @@ class PendingAlerts(context: Context) {
                         title.length <= MAX_TITLE_LENGTH &&
                         detail.length <= MAX_DETAIL_LENGTH
                 ) { "Pending alert entry is invalid" }
-                add(PendingAlert(at, title, detail))
+                add(PendingAlert(at, title, detail, item.optBoolean("emailPermanentlyFailed", false)))
             }
         }
     } catch (error: Exception) {
@@ -75,7 +90,10 @@ class PendingAlerts(context: Context) {
     private fun save(items: List<PendingAlert>) {
         val array = JSONArray()
         items.forEach {
-            array.put(JSONObject().put("at", it.at).put("title", it.title).put("detail", it.detail))
+            array.put(
+                JSONObject().put("at", it.at).put("title", it.title).put("detail", it.detail)
+                    .put("emailPermanentlyFailed", it.emailPermanentlyFailed)
+            )
         }
         check(prefs.edit().putString(KEY, array.toString()).commit()) {
             "Unable to persist pending alerts"
