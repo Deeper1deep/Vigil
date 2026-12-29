@@ -298,6 +298,7 @@ class CaptureService : Service() {
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
         var device: CameraDevice? = null
         var session: CameraCaptureSession? = null
+        var recordingCompleted = false
         try {
             recorder.apply {
                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
@@ -327,12 +328,14 @@ class CaptureService : Service() {
             session.setRepeatingRequest(request, null, handler)
             recorder.start()
             Thread.sleep(CapturePolicy.VIDEO_SECONDS * 1000L)
-            runCatching { recorder.stop() }
+            recorder.stop()
+            recordingCompleted = true
             return file
         } finally {
             runCatching { session?.close() }
             runCatching { device?.close() }
             runCatching { recorder.release() }
+            if (!recordingCompleted) file.delete()
             thread.quitSafely()
         }
     }
@@ -341,6 +344,7 @@ class CaptureService : Service() {
         check(hasPermission(Manifest.permission.RECORD_AUDIO)) { "صلاحية المايك مش ممنوحة" }
         val file = File(cacheDir, "capture-${System.currentTimeMillis()}.m4a")
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+        var recordingCompleted = false
         try {
             recorder.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -353,10 +357,12 @@ class CaptureService : Service() {
                 start()
             }
             Thread.sleep(CapturePolicy.AUDIO_SECONDS * 1000L)
-            runCatching { recorder.stop() }
+            recorder.stop()
+            recordingCompleted = true
             return file
         } finally {
             runCatching { recorder.release() }
+            if (!recordingCompleted) file.delete()
         }
     }
 
