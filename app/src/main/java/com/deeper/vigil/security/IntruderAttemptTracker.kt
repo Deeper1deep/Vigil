@@ -65,7 +65,7 @@ class IntruderAttemptTracker(
 
     companion object {
         private val LOCK = Any()
-        const val DEFAULT_THRESHOLD = 1
+        const val DEFAULT_THRESHOLD = 2
         const val DEFAULT_WINDOW_MS = 10 * 60 * 1000L
     }
 }
