@@ -173,13 +173,13 @@ class CaptureService : Service() {
         if (saved > 0) {
             runCatching { EvidenceDelivery.deliverPending(applicationContext) }
         }
-        if (failed.isNotEmpty() && onlySteps == null) {
-            // Keyguard blocks the camera while locked (audio still works): keep the
-            // failed steps pending and finish them as soon as the phone is unlocked.
+        if (failed.isNotEmpty()) {
+            // Keep failed steps pending on both the initial attempt and an unlock retry.
+            // A retry must never erase a video that failed while the camera was unavailable.
             settings.pendingCapture = true
             settings.pendingCaptureSteps = failed.map { it.name }.toSet()
             if (saved == 0) settings.lastCaptureAt = 0L
-            log("أدلة معلقة", "هيتكمل تسجيل ${failed.size} دليل أول ما التليفون يتفتح")
+            log("أدلة معلقة", "هيتكمل تسجيل ${failed.size} دليل بعد محاولة إعادة التشغيل")
         } else {
             settings.pendingCapture = false
             settings.pendingCaptureSteps = emptySet()
@@ -324,10 +324,27 @@ class CaptureService : Service() {
         }
     }
 
+    private fun supportedVideoSize(id: String): android.util.Size {
+        val characteristics = getSystemService(CameraManager::class.java).getCameraCharacteristics(id)
+        val sizes = characteristics
+            .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+            ?.getOutputSizes(MediaRecorder::class.java)
+            ?.filter { it.width >= 320 && it.height >= 240 }
+            .orEmpty()
+        // Prefer a broadly supported 4:3 size near VGA instead of assuming every camera
+        // accepts 640x480 as a MediaRecorder output.
+        return sizes.minByOrNull { size ->
+            kotlin.math.abs(size.width.toDouble() / size.height - 4.0 / 3.0) * 1000.0 +
+                kotlin.math.abs(size.width.toLong() * size.height - 307200L).toDouble() / 307200.0
+        } ?: android.util.Size(640, 480)
+    }
+
     private fun recordVideo(front: Boolean): File {
         val thread = HandlerThread("vigil-video").apply { start() }
         val handler = Handler(thread.looper)
         val file = File(cacheDir, "capture-${System.currentTimeMillis()}.mp4")
+        val id = cameraId(front)
+        val size = supportedVideoSize(id)
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
         var device: CameraDevice? = null
         var session: CameraCaptureSession? = null
@@ -342,7 +359,7 @@ class CaptureService : Service() {
                 setOutputFile(file.absolutePath)
                 setVideoEncodingBitRate(1_000_000)
                 setVideoFrameRate(24)
-                setVideoSize(640, 480)
+                setVideoSize(size.width, size.height)
                 setVideoEncoder(MediaRecorder.VideoEncoder.H264)
                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
                     setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -351,7 +368,7 @@ class CaptureService : Service() {
                 }
                 prepare()
             }
-            device = openCamera(cameraId(front), handler)
+            device = openCamera(id, handler)
             session = createSession(device, listOf(recorder.surface), handler)
             val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
                 addTarget(recorder.surface)

@@ -13,8 +13,9 @@ import com.deeper.vigil.notify.AlertDispatcher
  *
  * This only observes PIN/password/pattern events that Android exposes to an active device
  * administrator with the watch-login policy. It does not read credentials or observe biometric
- * failures. After the first reported failed attempt it asks CaptureService to record evidence;
- * Android may refuse a background camera start, in which case a tap-to-start notification is posted.
+ * failures. After the configured failed-attempt threshold it asks CaptureService to record evidence.
+ * Android may defer camera access until unlock; the visible foreground-service notification and
+ * Android camera/microphone privacy indicators remain in place.
  */
 class VigilAdmin : DeviceAdminReceiver() {
 
@@ -32,7 +33,7 @@ class VigilAdmin : DeviceAdminReceiver() {
             AlertDispatcher.dispatch(
                 context = context,
                 title = "محاولة فاشلة لفتح قفل Android",
-                detail = "تم رصد محاولة واحدة فاشلة لفتح قفل Android.",
+                detail = "تم رصد $count محاولات فاشلة لفتح قفل Android.",
                 actor = "شاشة قفل Android",
             )
             CaptureService.start(context, force = false)
