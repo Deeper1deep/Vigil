@@ -45,8 +45,6 @@ import com.deeper.vigil.security.AdminActions
 import com.deeper.vigil.service.VigilService
 import androidx.compose.runtime.LaunchedEffect
 import android.content.Intent
-import android.media.AudioManager
-import android.media.RingtoneManager
 import com.deeper.vigil.ui.theme.VigilColors
 import com.deeper.vigil.ui.theme.VigilTheme
 
@@ -186,19 +184,18 @@ private fun VigilApp() {
                                 val settings = VigilSettings(context)
                                 when (index) {
                                     0 -> {
-                                        val audio = context.getSystemService(AudioManager::class.java)
-                                        audio?.setStreamVolume(
-                                            AudioManager.STREAM_ALARM,
-                                            audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),
-                                            0,
+                                        val rang = com.deeper.vigil.security.CommandHandler
+                                            .ringNow(context)
+                                        AlertDispatcher.dispatch(
+                                            context,
+                                            if (rang) "رنة من Vigil" else "الرنة ماشتغلتش",
+                                            if (rang) {
+                                                "التليفون بيرن بأعلى صوت."
+                                            } else {
+                                                "مقدرناش نشغّل صوت الرنة على التليفون."
+                                            },
+                                            "انت",
                                         )
-                                        runCatching {
-                                            RingtoneManager.getRingtone(
-                                                context,
-                                                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-                                            )?.play()
-                                        }
-                                        AlertDispatcher.dispatch(context, "رنة من Vigil", "التليفون بيرن بأعلى صوت.", "انت")
                                     }
                                     1 -> {
                                         settings.lockScreenArmed = true

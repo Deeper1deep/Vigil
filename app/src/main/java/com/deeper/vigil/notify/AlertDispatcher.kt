@@ -141,20 +141,29 @@ object AlertDispatcher {
 
         if (token.isNotBlank() && telegramTargets.isNotEmpty()) {
             hasConfiguredDestination = true
-            val text = "$title\n$detail"
-            telegramTargets.forEach { chatId ->
-                runCatching { sendTelegram(token, chatId, text) }
-                    .onFailure {
-                        allDestinationsDelivered = false
-                        log.tryAdd(
-                            LogEntry(
-                                System.currentTimeMillis(),
-                                "التنبيه مابعتش",
-                                it.message.orEmpty(),
-                                chatId,
+            if (!item.telegramDelivered) {
+                val text = "$title\n$detail"
+                var telegramOk = true
+                telegramTargets.forEach { chatId ->
+                    runCatching { sendTelegram(token, chatId, text) }
+                        .onFailure {
+                            telegramOk = false
+                            allDestinationsDelivered = false
+                            log.tryAdd(
+                                LogEntry(
+                                    System.currentTimeMillis(),
+                                    "التنبيه مابعتش",
+                                    it.message.orEmpty(),
+                                    chatId,
+                                )
                             )
-                        )
-                    }
+                        }
+                }
+                if (telegramOk) {
+                    // Record acceptance so a retry for another destination (e.g. failing
+                    // email) never spams Telegram with the same alert again.
+                    runCatching { PendingAlerts(context).markTelegramDelivered(item) }
+                }
             }
         }
 

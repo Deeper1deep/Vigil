@@ -14,6 +14,8 @@ data class PendingAlert(
     val detail: String,
     /** Email permanently rejected this alert (e.g. SMTP 535); do not retry until credentials change. */
     val emailPermanentlyFailed: Boolean = false,
+    /** Telegram already accepted this alert; never resend it while another destination retries. */
+    val telegramDelivered: Boolean = false,
 )
 
 class PendingAlerts(context: Context) {
@@ -52,6 +54,10 @@ class PendingAlerts(context: Context) {
         save(readItems().map { if (it == item) it.copy(emailPermanentlyFailed = true) else it })
     }
 
+    fun markTelegramDelivered(item: PendingAlert) = synchronized(LOCK) {
+        save(readItems().map { if (it == item) it.copy(telegramDelivered = true) else it })
+    }
+
     /** Called when the owner saves new SMTP credentials, so queued alerts may retry email. */
     fun clearEmailPermanentFailures() = synchronized(LOCK) {
         save(readItems().map { it.copy(emailPermanentlyFailed = false) })
@@ -77,7 +83,13 @@ class PendingAlerts(context: Context) {
                         title.length <= MAX_TITLE_LENGTH &&
                         detail.length <= MAX_DETAIL_LENGTH
                 ) { "Pending alert entry is invalid" }
-                add(PendingAlert(at, title, detail, item.optBoolean("emailPermanentlyFailed", false)))
+                add(
+                    PendingAlert(
+                        at, title, detail,
+                        item.optBoolean("emailPermanentlyFailed", false),
+                        item.optBoolean("telegramDelivered", false),
+                    )
+                )
             }
         }
     } catch (error: Exception) {
@@ -93,6 +105,7 @@ class PendingAlerts(context: Context) {
             array.put(
                 JSONObject().put("at", it.at).put("title", it.title).put("detail", it.detail)
                     .put("emailPermanentlyFailed", it.emailPermanentlyFailed)
+                    .put("telegramDelivered", it.telegramDelivered)
             )
         }
         check(prefs.edit().putString(KEY, array.toString()).commit()) {

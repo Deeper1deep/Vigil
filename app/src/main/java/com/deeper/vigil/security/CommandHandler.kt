@@ -194,7 +194,7 @@ object CommandHandler {
      * Rings at full volume even when the phone is on silent: the Do Not Disturb access the app
      * asks for is what lets it lift the filter for the alarm, and the volumes are put back after.
      */
-    private fun ringNow(context: Context): Boolean {
+    fun ringNow(context: Context): Boolean {
         RingState.stop(context)
         val audio = context.getSystemService(AudioManager::class.java) ?: return false
         val notificationManager = context.getSystemService(android.app.NotificationManager::class.java)
