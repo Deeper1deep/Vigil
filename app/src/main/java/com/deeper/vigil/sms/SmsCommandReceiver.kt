@@ -79,7 +79,9 @@ class SmsCommandReceiver : BroadcastReceiver() {
                     log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", "تم رفض أمر SMS قديم أو بتاريخ غير صالح؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }
-                !words[1].equals(secret, ignoreCase = true) -> {
+                !java.security.MessageDigest.isEqual(
+                    words[1].lowercase().toByteArray(), secret.lowercase().toByteArray()
+                ) -> {
                     log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", "تم رفض أمر SMS بسبب سر غير صحيح؛ محتوى الرسالة لم يُسجل.", sender))
                     return@forEach
                 }

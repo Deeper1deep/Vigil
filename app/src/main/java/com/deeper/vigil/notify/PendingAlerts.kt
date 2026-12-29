@@ -16,6 +16,8 @@ data class PendingAlert(
     val emailPermanentlyFailed: Boolean = false,
     /** Telegram already accepted this alert; never resend it while another destination retries. */
     val telegramDelivered: Boolean = false,
+    val attempts: Int = 0,
+    val nextAttemptAt: Long = 0L,
 )
 
 class PendingAlerts(context: Context) {
@@ -23,18 +25,32 @@ class PendingAlerts(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("vigil_pending", Context.MODE_PRIVATE)
 
     fun add(title: String, detail: String) = synchronized(LOCK) {
-        require(title.isNotBlank() && title.length <= MAX_TITLE_LENGTH) {
-            "Pending alert title is invalid"
-        }
-        require(detail.length <= MAX_DETAIL_LENGTH) {
-            "Pending alert detail exceeds its limit"
-        }
-        val items = readItems().toMutableList()
+        require(title.isNotBlank()) { "Pending alert title is invalid" }
+        // Truncate instead of dropping: a long detail must never lose the alert itself.
+        val safeTitle = title.take(MAX_TITLE_LENGTH)
+        val safeDetail = detail.take(MAX_DETAIL_LENGTH)
+        val now = System.currentTimeMillis()
+        val items = readItems()
+            .filter { now - it.at < TTL_MS }
+            .toMutableList()
         check(items.size < MAX) {
             "Pending alert queue is full; refusing to discard older alerts"
         }
-        items.add(PendingAlert(System.currentTimeMillis(), title, detail))
+        items.add(PendingAlert(now, safeTitle, safeDetail))
         save(items)
+    }
+
+    /** Record a failed attempt with exponential backoff, capped at one hour. */
+    fun markAttemptFailed(item: PendingAlert) = synchronized(LOCK) {
+        save(readItems().map {
+            if (it.sameAlert(item)) {
+                val attempts = it.attempts + 1
+                val delay = minOf(60_000L shl minOf(attempts, 6), 3_600_000L)
+                it.copy(attempts = attempts, nextAttemptAt = System.currentTimeMillis() + delay)
+            } else {
+                it
+            }
+        })
     }
 
     fun list(): List<PendingAlert> = synchronized(LOCK) { readItems() }
@@ -96,6 +112,8 @@ class PendingAlerts(context: Context) {
                         at, title, detail,
                         item.optBoolean("emailPermanentlyFailed", false),
                         item.optBoolean("telegramDelivered", false),
+                        item.optInt("attempts", 0),
+                        item.optLong("nextAttemptAt", 0L),
                     )
                 )
             }
@@ -114,6 +132,8 @@ class PendingAlerts(context: Context) {
                 JSONObject().put("at", it.at).put("title", it.title).put("detail", it.detail)
                     .put("emailPermanentlyFailed", it.emailPermanentlyFailed)
                     .put("telegramDelivered", it.telegramDelivered)
+                    .put("attempts", it.attempts)
+                    .put("nextAttemptAt", it.nextAttemptAt)
             )
         }
         check(prefs.edit().putString(KEY, array.toString()).commit()) {
@@ -127,5 +147,6 @@ class PendingAlerts(context: Context) {
         const val MAX = 50
         const val MAX_TITLE_LENGTH = 160
         const val MAX_DETAIL_LENGTH = 4096
+        const val TTL_MS = 7L * 24 * 60 * 60 * 1000
     }
 }

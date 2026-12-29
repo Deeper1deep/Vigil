@@ -16,6 +16,8 @@ import java.util.concurrent.Executors
  * Routes alerts to configured owner destinations and retains alerts until every configured
  * destination confirms acceptance. Queue flushing is synchronous on the caller's worker thread.
  */
+class TelegramPermanentFailureException(message: String) : Exception(message)
+
 object AlertDispatcher {
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -71,12 +73,18 @@ object AlertDispatcher {
         val appContext = context.applicationContext
         val pending = PendingAlerts(appContext)
         if (!isOnline(appContext)) return pending.list().isEmpty()
-        pending.list().take(MAX_FLUSH_BATCH).forEach { item ->
+        val now = System.currentTimeMillis()
+        pending.list()
+            .filter { it.nextAttemptAt <= now }
+            .take(MAX_FLUSH_BATCH)
+            .forEach { item ->
             val delivered = runCatching {
                 sendToConfiguredDestinations(appContext, item)
             }.getOrDefault(false)
             if (delivered) {
                 runCatching { pending.remove(item) }
+            } else {
+                runCatching { pending.markAttemptFailed(item) }
             }
             // A failing alert must not block newer ones behind it; it stays queued and
             // is retried on the next flush while the rest of the batch proceeds.
@@ -146,14 +154,20 @@ object AlertDispatcher {
                 var telegramOk = true
                 telegramTargets.forEach { chatId ->
                     runCatching { sendTelegram(token, chatId, text) }
-                        .onFailure {
-                            telegramOk = false
-                            allDestinationsDelivered = false
+                        .onFailure { error ->
+                            if (error is TelegramPermanentFailureException) {
+                                // Bad token/chat will never succeed unchanged; stop retrying
+                                // this alert on Telegram instead of spamming the log forever.
+                                runCatching { PendingAlerts(context).markTelegramDelivered(item) }
+                            } else {
+                                telegramOk = false
+                                allDestinationsDelivered = false
+                            }
                             log.tryAdd(
                                 LogEntry(
                                     System.currentTimeMillis(),
                                     "التنبيه مابعتش",
-                                    it.message.orEmpty(),
+                                    error.message.orEmpty(),
                                     chatId,
                                 )
                             )
@@ -194,6 +208,9 @@ object AlertDispatcher {
                 .orEmpty()
             val accepted = runCatching { JSONObject(response).optBoolean("ok", false) }.getOrDefault(false)
             if (code !in 200..299 || !accepted) {
+                if (code == 400 || code == 401 || code == 403 || code == 404) {
+                    throw TelegramPermanentFailureException("Telegram permanently rejected alert (HTTP $code)")
+                }
                 error("Telegram rejected alert (HTTP $code)")
             }
         } finally {

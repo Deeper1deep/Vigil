@@ -131,11 +131,11 @@ class VigilSettings(context: Context) {
 
     var deadMode: Boolean
         get() = prefs.getBoolean(KEY_DEAD, false)
-        set(value) = prefs.edit().putBoolean(KEY_DEAD, value).commit()
+        set(value) { prefs.edit().putBoolean(KEY_DEAD, value).commit() }
 
     var lockScreenArmed: Boolean
         get() = prefs.getBoolean(KEY_ARMED, false)
-        set(value) = prefs.edit().putBoolean(KEY_ARMED, value).commit()
+        set(value) { prefs.edit().putBoolean(KEY_ARMED, value).commit() }
 
     /** How many digits the lock code has, so the lock screen knows when to check it. */
     var lockCodeLength: Int
@@ -145,11 +145,11 @@ class VigilSettings(context: Context) {
     /** Wrong tries and the lockout deadline survive a restart, so the five-try lock cannot be reset. */
     var lockAttempts: Int
         get() = prefs.getInt(KEY_ATTEMPTS, 0)
-        set(value) = prefs.edit().putInt(KEY_ATTEMPTS, value).commit()
+        set(value) { prefs.edit().putInt(KEY_ATTEMPTS, value).commit() }
 
     var lockoutUntil: Long
         get() = prefs.getLong(KEY_LOCKOUT, 0L)
-        set(value) = prefs.edit().putLong(KEY_LOCKOUT, value).commit()
+        set(value) { prefs.edit().putLong(KEY_LOCKOUT, value).commit() }
 
     /** A second credential, separate from the lock code, for the irreversible remote wipe. */
     var wipeCodeHash: String
@@ -160,11 +160,11 @@ class VigilSettings(context: Context) {
 
     var wipeFailures: Int
         get() = prefs.getInt(KEY_WIPE_FAILURES, 0)
-        set(value) = prefs.edit().putInt(KEY_WIPE_FAILURES, value).commit()
+        set(value) { prefs.edit().putInt(KEY_WIPE_FAILURES, value).commit() }
 
     var wipeLockedUntil: Long
         get() = prefs.getLong(KEY_WIPE_LOCKED, 0L)
-        set(value) = prefs.edit().putLong(KEY_WIPE_LOCKED, value).commit()
+        set(value) { prefs.edit().putLong(KEY_WIPE_LOCKED, value).commit() }
 
     /** Telegram update offset, persisted only after the update has been handled. */
     var telegramOffset: Long
