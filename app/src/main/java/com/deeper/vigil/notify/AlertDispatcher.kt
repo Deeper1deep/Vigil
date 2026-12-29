@@ -10,6 +10,7 @@ import com.deeper.vigil.data.VigilSettings
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
@@ -23,7 +24,7 @@ object AlertDispatcher {
     private val executor = Executors.newSingleThreadExecutor()
 
     fun dispatch(context: Context, title: String, detail: String, actor: String = "التليفون") {
-val appContext = context.applicationContext
+        val appContext = context.applicationContext
         val now = System.currentTimeMillis()
         val log = EventLog(appContext)
         val settings = VigilSettings(appContext)
@@ -82,10 +83,10 @@ val appContext = context.applicationContext
     }
 
     /**
-     * Retries a small batch synchronously. Items are removed only after every currently
-     * configured destination accepts them. If one destination fails, already successful
-     * destinations may receive a duplicate on retry, but no configured recipient is silently
-     * skipped. A process death before removal can also cause a duplicate.
+     * Retries a small batch synchronously. Per-chat Telegram acceptance is persisted before
+     * moving to another destination, so another chat or SMTP retry does not resend accepted
+     * Telegram alerts. A process death after remote acceptance but before the local commit can
+     * still cause a duplicate; exactly-once delivery cannot be guaranteed by the client alone.
      */
     @Synchronized
     fun flushQueue(context: Context): Boolean {
@@ -114,8 +115,6 @@ val appContext = context.applicationContext
 
     @Synchronized
     private fun sendToConfiguredDestinations(context: Context, item: PendingAlert): Boolean {
-        val title = item.title
-        val detail = item.detail
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
         val emailRecipients = if (settings.emailConfigured) {
@@ -123,36 +122,34 @@ val appContext = context.applicationContext
                 if (settings.alertEmail.isNotBlank()) add(settings.alertEmail)
                 addAll(contacts.emails())
             }.distinct()
-        } else {
-            emptyList()
-        }
+        } else emptyList()
         val smtpUser = settings.smtpUser
         val smtpPassword = settings.smtpPassword
         val token = settings.telegramBotToken
-        val telegramTargets = buildList {
-            if (token.isNotBlank()) {
+        val telegramTargets = if (token.isNotBlank()) {
+            buildList {
                 if (contacts.ownerTelegramId.isNotBlank()) add(contacts.ownerTelegramId)
                 addAll(contacts.telegramIds())
-            }
-        }.distinct()
+            }.distinct()
+        } else emptyList()
 
         var hasConfiguredDestination = false
-        var allDestinationsDelivered = true
+        var everyTargetDelivered = true
         val log = EventLog(context)
+        val queue = PendingAlerts(context)
 
         if (emailRecipients.isNotEmpty() && smtpUser.isNotBlank() && smtpPassword.isNotBlank()) {
             hasConfiguredDestination = true
-            if (!item.emailPermanentlyFailed) {
-                runCatching {
-                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, title, detail)
-                }.onFailure { error ->
+            if (item.emailPermanentlyFailed) {
+                // Keep the event queued, but do not retry this unchanged credential set.
+                everyTargetDelivered = false
+            } else {
+                try {
+                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, item.title, item.detail)
+                } catch (error: Exception) {
+                    everyTargetDelivered = false
                     if (error is EmailPermanentFailureException) {
-                        // Permanent rejection (e.g. 535 bad app password): retrying unchanged
-                        // credentials only spams the log. Keep the alert for other destinations
-                        // and retry email only after the owner saves new credentials.
-                        runCatching { PendingAlerts(context).markEmailPermanentlyFailed(item) }
-                    } else {
-                        allDestinationsDelivered = false
+                        queue.markEmailPermanentlyFailed(item)
                     }
                     log.tryAdd(
                         LogEntry(
@@ -168,40 +165,53 @@ val appContext = context.applicationContext
 
         if (token.isNotBlank() && telegramTargets.isNotEmpty()) {
             hasConfiguredDestination = true
+            // Entries created by older app versions used one boolean for all chats. Preserve
+            // that success decision during upgrade; new entries track each bot/chat separately.
             if (!item.telegramDelivered) {
-                val text = "$title\n$detail"
-                var telegramOk = true
                 telegramTargets.forEach { chatId ->
-                    runCatching { sendTelegram(token, chatId, text) }
-                        .onFailure { error ->
-                            if (error is TelegramPermanentFailureException) {
-                                // Bad token/chat will never succeed unchanged; stop retrying
-                                // this alert on Telegram instead of spamming the log forever.
-                                runCatching { PendingAlerts(context).markTelegramDelivered(item) }
-                            } else {
-                                telegramOk = false
-                                allDestinationsDelivered = false
-                            }
-                            log.tryAdd(
-                                LogEntry(
-                                    System.currentTimeMillis(),
-                                    "التنبيه مابعتش",
-                                    error.message.orEmpty(),
-                                    chatId,
+                    val targetKey = telegramTargetKey(token, chatId)
+                    when {
+                        targetKey in item.telegramDeliveredTargets -> Unit
+                        targetKey in item.telegramPermanentlyFailedTargets -> everyTargetDelivered = false
+                        else -> {
+                            try {
+                                sendTelegram(token, chatId, "${item.title}\n${item.detail}")
+                                queue.markTelegramTargetDelivered(item, targetKey)
+                            } catch (error: Exception) {
+                                everyTargetDelivered = false
+                                if (error is TelegramPermanentFailureException) {
+                                    queue.markTelegramTargetPermanentlyFailed(item, targetKey)
+                                }
+                                log.tryAdd(
+                                    LogEntry(
+                                        System.currentTimeMillis(),
+                                        "التنبيه مابعتش",
+                                        error.message.orEmpty(),
+                                        chatId,
+                                    )
                                 )
-                            )
+                            }
                         }
+                    }
                 }
-                if (telegramOk) {
-                    // Record acceptance so a retry for another destination (e.g. failing
-                    // email) never spams Telegram with the same alert again.
-                    runCatching { PendingAlerts(context).markTelegramDelivered(item) }
+                if (telegramTargets.any { chatId ->
+                        val targetKey = telegramTargetKey(token, chatId)
+                        targetKey in item.telegramPermanentlyFailedTargets
+                }) {
+                    everyTargetDelivered = false
                 }
             }
         }
 
-        return hasConfiguredDestination && allDestinationsDelivered
+        return hasConfiguredDestination && everyTargetDelivered
     }
+
+    /** Persist only a one-way target fingerprint, never the bot token or raw chat ID. */
+    private fun telegramTargetKey(token: String, chatId: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest("$token\u0000$chatId".toByteArray(Charsets.UTF_8))
+            .take(16)
+            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun sendTelegram(token: String, chatId: String, text: String) {
         val url = URL("https://api.telegram.org/bot$token/sendMessage")

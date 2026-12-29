@@ -3,6 +3,7 @@ package com.deeper.vigil.notify
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 /**
  * Durable queue for alerts that have not reached every currently configured destination.
@@ -14,10 +15,16 @@ data class PendingAlert(
     val detail: String,
     /** Email permanently rejected this alert (e.g. SMTP 535); do not retry until credentials change. */
     val emailPermanentlyFailed: Boolean = false,
-    /** Telegram already accepted this alert; never resend it while another destination retries. */
+    /** Legacy all-target success marker retained for queue entries written by older versions. */
     val telegramDelivered: Boolean = false,
     val attempts: Int = 0,
     val nextAttemptAt: Long = 0L,
+    /** Stable target keys already accepted by Telegram. */
+    val telegramDeliveredTargets: Set<String> = emptySet(),
+    /** Stable target keys permanently rejected by Telegram; never retry unchanged targets. */
+    val telegramPermanentlyFailedTargets: Set<String> = emptySet(),
+    /** Stable queue identity; required because identical events are distinct alerts. */
+    val id: String = UUID.randomUUID().toString(),
 )
 
 class PendingAlerts(context: Context) {
@@ -53,19 +60,25 @@ class PendingAlerts(context: Context) {
         })
     }
 
-    fun list(): List<PendingAlert> = synchronized(LOCK) { readItems() }
-
-    /** Atomically returns and clears the current batch; concurrent additions are not lost. */
-    fun takeAll(): List<PendingAlert> = synchronized(LOCK) {
+    /** Returns only live alerts and durably removes entries older than the seven-day TTL. */
+    fun list(): List<PendingAlert> = synchronized(LOCK) {
         val items = readItems()
+        val live = items.filter { System.currentTimeMillis() - it.at < TTL_MS }
+        val stored = JSONArray(prefs.getString(KEY, "[]").orEmpty())
+        val needsIdMigration = (0 until stored.length()).any { !stored.getJSONObject(it).has("id") }
+        if (live.size != items.size || needsIdMigration) save(live)
+        live
+    }
+
+    /** Atomically returns and clears the current live batch; concurrent additions are not lost. */
+    fun takeAll(): List<PendingAlert> = synchronized(LOCK) {
+        val items = list()
         save(emptyList())
         items
     }
 
-    // Identity is (at, title, detail): delivery flags change while an alert is being sent,
-    // so full data-class equality would fail to find the stored copy and leave it queued.
-    private fun PendingAlert.sameAlert(other: PendingAlert): Boolean =
-        at == other.at && title == other.title && detail == other.detail
+    // Queue identity is stable across delivery-state changes and distinguishes identical events.
+    private fun PendingAlert.sameAlert(other: PendingAlert): Boolean = id == other.id
 
     fun remove(item: PendingAlert) = synchronized(LOCK) {
         val items = readItems().toMutableList()
@@ -82,6 +95,26 @@ class PendingAlerts(context: Context) {
         save(readItems().map { if (it.sameAlert(item)) it.copy(telegramDelivered = true) else it })
     }
 
+    fun markTelegramTargetDelivered(item: PendingAlert, targetKey: String) = synchronized(LOCK) {
+        require(targetKey.isNotBlank())
+        save(readItems().map {
+            if (it.sameAlert(item)) it.copy(
+                telegramDeliveredTargets = it.telegramDeliveredTargets + targetKey,
+                telegramPermanentlyFailedTargets = it.telegramPermanentlyFailedTargets - targetKey,
+            ) else it
+        })
+    }
+
+    fun markTelegramTargetPermanentlyFailed(item: PendingAlert, targetKey: String) = synchronized(LOCK) {
+        require(targetKey.isNotBlank())
+        save(readItems().map {
+            if (it.sameAlert(item)) it.copy(
+                telegramPermanentlyFailedTargets = it.telegramPermanentlyFailedTargets + targetKey,
+                telegramDeliveredTargets = it.telegramDeliveredTargets - targetKey,
+            ) else it
+        })
+    }
+
     /** Called when the owner saves new SMTP credentials, so queued alerts may retry email. */
     fun clearEmailPermanentFailures() = synchronized(LOCK) {
         save(readItems().map { it.copy(emailPermanentlyFailed = false) })
@@ -92,7 +125,7 @@ class PendingAlerts(context: Context) {
     private fun readItems(): List<PendingAlert> = try {
         val array = JSONArray(prefs.getString(KEY, "[]").orEmpty())
         require(array.length() <= MAX) { "Pending alert queue exceeds its limit" }
-        buildList {
+        val items = buildList {
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
                 require(item.has("at") && item.has("title") && item.has("detail")) {
@@ -101,6 +134,11 @@ class PendingAlerts(context: Context) {
                 val at = item.optLong("at", -1L)
                 val title = item.optString("title")
                 val detail = item.optString("detail")
+                // Migrate old records deterministically; list() persists these IDs before
+                // dispatch so future updates remain tied to exactly one duplicate event.
+                val id = item.optString("id").takeIf { it.isNotBlank() }
+                    ?: UUID.nameUUIDFromBytes("$i\u0000$at\u0000$title\u0000$detail".toByteArray(Charsets.UTF_8)).toString()
+                require(id.length <= 128) { "Pending alert ID is invalid" }
                 require(
                     at > 0L &&
                         title.isNotBlank() &&
@@ -114,10 +152,17 @@ class PendingAlerts(context: Context) {
                         item.optBoolean("telegramDelivered", false),
                         item.optInt("attempts", 0),
                         item.optLong("nextAttemptAt", 0L),
+                        item.optJSONArray("telegramDeliveredTargets").toStringSet(),
+                        item.optJSONArray("telegramPermanentlyFailedTargets").toStringSet(),
+                        id,
                     )
                 )
             }
         }
+        require(items.map { it.id }.distinct().size == items.size) {
+            "Pending alert IDs are duplicated"
+        }
+        items
     } catch (error: Exception) {
         throw IllegalStateException(
             "Pending alert queue is corrupted; refusing to overwrite queued alerts",
@@ -129,15 +174,32 @@ class PendingAlerts(context: Context) {
         val array = JSONArray()
         items.forEach {
             array.put(
-                JSONObject().put("at", it.at).put("title", it.title).put("detail", it.detail)
+                JSONObject().put("id", it.id).put("at", it.at).put("title", it.title).put("detail", it.detail)
                     .put("emailPermanentlyFailed", it.emailPermanentlyFailed)
                     .put("telegramDelivered", it.telegramDelivered)
                     .put("attempts", it.attempts)
                     .put("nextAttemptAt", it.nextAttemptAt)
+                    .put("telegramDeliveredTargets", JSONArray().apply {
+                        it.telegramDeliveredTargets.sorted().forEach(::put)
+                    })
+                    .put("telegramPermanentlyFailedTargets", JSONArray().apply {
+                        it.telegramPermanentlyFailedTargets.sorted().forEach(::put)
+                    })
             )
         }
         check(prefs.edit().putString(KEY, array.toString()).commit()) {
             "Unable to persist pending alerts"
+        }
+    }
+
+    private fun JSONArray?.toStringSet(): Set<String> {
+        if (this == null) return emptySet()
+        return buildSet {
+            for (index in 0 until length()) {
+                val value = optString(index)
+                require(value.isNotBlank()) { "Pending alert target key is invalid" }
+                add(value)
+            }
         }
     }
 
