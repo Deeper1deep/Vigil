@@ -104,8 +104,16 @@ object CommandHandler {
                 }
                 val text = LocationHelper.describe(location)
                 log(context, "طلب موقع", text.replace("\n", " · "), actor)
-                LiveLocation.start(context)
-                "$text\n\nبدأت جلسة موقع مباشر: نقطة كل 30 ثانية لمدة 15 دقيقة.\nللإيقاف: /loc stop"
+                when (LiveLocation.start(context)) {
+                    LiveLocation.StartResult.STARTED ->
+                        "$text\n\nبدأت جلسة موقع مباشر: نقطة كل 30 ثانية لمدة 15 دقيقة.\nللإيقاف: /loc stop"
+                    LiveLocation.StartResult.ALREADY_RUNNING ->
+                        "$text\n\nجلسة الموقع المباشر شغالة بالفعل، وتم تمديدها لمدة 15 دقيقة.\nللإيقاف: /loc stop"
+                    LiveLocation.StartResult.PERMISSION_DENIED ->
+                        "$text\n\nلم تبدأ جلسة الموقع المباشر: صلاحية الموقع غير ممنوحة. افتح إعدادات التطبيق واسمح بالموقع ثم أعد المحاولة."
+                    LiveLocation.StartResult.LOCATION_DISABLED ->
+                        "$text\n\nلم تبدأ جلسة الموقع المباشر: فعّل خدمات الموقع على الهاتف ثم أعد المحاولة."
+                }
             }
 
             "dead" -> {

@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.location.Location
 import android.location.LocationManager
+import android.content.pm.PackageManager
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -11,8 +12,22 @@ import java.util.Locale
 /** The last position the phone knows, without pulling in Play Services. */
 object LocationHelper {
 
+    fun accessState(context: Context): LocationAccessState {
+        val hasPermission = context.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED ||
+            context.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val manager = context.getSystemService(LocationManager::class.java)
+        val hasProvider = manager != null && listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+        ).any { provider -> runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false) }
+        return LocationAccessPolicy.evaluate(hasPermission, hasProvider)
+    }
+
     @SuppressLint("MissingPermission")
     fun lastKnown(context: Context): Location? {
+        if (accessState(context) == LocationAccessState.PERMISSION_DENIED) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
         return providers.mapNotNull { provider ->
@@ -26,6 +41,7 @@ object LocationHelper {
      */
     @SuppressLint("MissingPermission")
     fun fresh(context: Context, timeoutMillis: Long = 12_000): Location? {
+        if (accessState(context) != LocationAccessState.AVAILABLE) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
             .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
@@ -50,9 +66,12 @@ object LocationHelper {
             }.getOrDefault(false)
         }
         if (!registered) return null
-        runCatching { latch.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS) }
-        runCatching { manager.removeUpdates(listener) }
-        return result
+        return try {
+            runCatching { latch.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            result
+        } finally {
+            runCatching { manager.removeUpdates(listener) }
+        }
     }
 
     /**

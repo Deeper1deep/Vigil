@@ -3,17 +3,18 @@ package com.deeper.vigil.location
 import android.content.Context
 import com.deeper.vigil.notify.AlertDispatcher
 
-/**
- * A live location session the owner starts with /loc and stops with /loc stop.
- *
- * It runs for a fixed window and then ends by itself, so a forgotten session cannot flatten the
- * battery. Every point is a fresh fix with its own accuracy and time; if a fix cannot be taken the
- * message says so instead of repeating an old point as if it were current.
- */
+/** A permission-gated live location session started by the authenticated owner. */
 object LiveLocation {
 
     private const val INTERVAL_MS = 30_000L
     private const val WINDOW_MS = 15 * 60_000L
+
+    enum class StartResult {
+        STARTED,
+        ALREADY_RUNNING,
+        PERMISSION_DENIED,
+        LOCATION_DISABLED,
+    }
 
     @Volatile
     private var worker: Thread? = null
@@ -27,38 +28,84 @@ object LiveLocation {
     val running: Boolean get() = worker?.isAlive == true
 
     @Synchronized
-    fun start(context: Context) {
+    fun start(context: Context): StartResult {
+        when (LocationHelper.accessState(context)) {
+            LocationAccessState.PERMISSION_DENIED -> return StartResult.PERMISSION_DENIED
+            LocationAccessState.LOCATION_DISABLED -> return StartResult.LOCATION_DISABLED
+            LocationAccessState.AVAILABLE -> Unit
+        }
         if (running) {
             stopAt = System.currentTimeMillis() + WINDOW_MS
-            return
+            return StartResult.ALREADY_RUNNING
         }
+
+        val appContext = context.applicationContext
         val gen = ++generation
         stopAt = System.currentTimeMillis() + WINDOW_MS
         worker = Thread({
-            while (gen == generation && System.currentTimeMillis() < stopAt) {
-                val fix = LocationHelper.fresh(context, 12_000)
-                val text = if (fix == null) {
-                    "مش قادر أجيب موقع جديد دلوقتي. يا الصلاحية مش ممنوحة، يا الموقع مقفول."
-                } else {
-                    LocationHelper.describe(fix)
+            var endedNaturally = true
+            try {
+                while (gen == generation && System.currentTimeMillis() < stopAt) {
+                    when (LocationHelper.accessState(appContext)) {
+                        LocationAccessState.PERMISSION_DENIED -> {
+                            AlertDispatcher.dispatch(
+                                appContext,
+                                "جلسة الموقع اتوقفت",
+                                "صلاحية الموقع اتسحبت. لم يعد Vigil يتتبع الموقع.",
+                                "التليفون",
+                            )
+                            endedNaturally = false
+                            break
+                        }
+                        LocationAccessState.LOCATION_DISABLED -> {
+                            AlertDispatcher.dispatch(
+                                appContext,
+                                "جلسة الموقع اتوقفت",
+                                "خدمات الموقع اتقفلت. لم يعد Vigil يتتبع الموقع.",
+                                "التليفون",
+                            )
+                            endedNaturally = false
+                            break
+                        }
+                        LocationAccessState.AVAILABLE -> Unit
+                    }
+
+                    val fix = LocationHelper.fresh(appContext, 12_000)
+                    if (gen != generation) return@Thread
+                    // Permission/provider state may change while the location request is waiting.
+                    if (LocationHelper.accessState(appContext) != LocationAccessState.AVAILABLE) continue
+                    val text = if (fix == null) {
+                        "مش قادر أجيب موقع جديد دلوقتي. مفيش إحداثيات حديثة متاحة."
+                    } else {
+                        LocationHelper.describe(fix)
+                    }
+                    AlertDispatcher.dispatch(appContext, "موقع مباشر", text, "التليفون")
+                    try {
+                        Thread.sleep(INTERVAL_MS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        endedNaturally = false
+                        break
+                    }
                 }
-                if (gen != generation) return@Thread
-                AlertDispatcher.dispatch(context, "موقع مباشر", text, "التليفون")
-                runCatching { Thread.sleep(INTERVAL_MS) }
-            }
-            if (gen == generation) {
-                AlertDispatcher.dispatch(
-                    context,
-                    "الموقع المباشر وقف",
-                    "خلصت الـ15 دقيقة. ابعت /loc تاني لو عايزه من جديد.",
-                    "التليفون",
-                )
-                worker = null
+            } finally {
+                if (gen == generation) {
+                    if (endedNaturally && System.currentTimeMillis() >= stopAt) {
+                        AlertDispatcher.dispatch(
+                            appContext,
+                            "الموقع المباشر وقف",
+                            "خلصت الـ15 دقيقة. ابعت /loc تاني لو عايزه من جديد.",
+                            "التليفون",
+                        )
+                    }
+                    worker = null
+                }
             }
         }, "vigil-live-location").apply {
             isDaemon = true
             start()
         }
+        return StartResult.STARTED
     }
 
     @Synchronized
