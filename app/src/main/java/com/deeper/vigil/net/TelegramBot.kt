@@ -24,16 +24,20 @@ class TelegramBot(private val context: Context, private val token: String) {
 
     private var worker: Thread? = null
 
+    @Synchronized
     fun start() {
-        if (worker != null) return
+        if (worker?.isAlive == true) return
+        running = true
         worker = Thread({ poll() }, "vigil-telegram").apply {
             isDaemon = true
             start()
         }
     }
 
+    @Synchronized
     fun stop() {
         running = false
+        worker?.interrupt()
         worker = null
     }
 
@@ -47,12 +51,23 @@ class TelegramBot(private val context: Context, private val token: String) {
             val updates = try {
                 getUpdates(offset)
             } catch (error: Exception) {
-                Thread.sleep(5_000)
+                if (!running || Thread.currentThread().isInterrupted) break
+                runCatching { Thread.sleep(5_000) }
                 continue
             }
-            process(updates, settings, contacts, log)
+            runCatching { process(updates, settings, contacts, log) }
+                .onFailure {
+                    log.add(
+                        LogEntry(
+                            System.currentTimeMillis(),
+                            "تعذر معالجة تحديث من تليجرام",
+                            "حصل خطأ داخلي أثناء معالجة تحديث؛ لم يتم تسجيل محتوى الرسالة.",
+                            "تليجرام",
+                        )
+                    )
+                }
             offset = settings.telegramOffset
-            if (updates.isEmpty()) Thread.sleep(2_000)
+            if (updates.isEmpty()) runCatching { Thread.sleep(2_000) }
         }
     }
 
@@ -61,7 +76,8 @@ class TelegramBot(private val context: Context, private val token: String) {
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
         val log = EventLog(context)
-        val updates = runCatching { getUpdates(settings.telegramOffset) }.getOrDefault(emptyList())
+        // A broadcast receiver must not hold the main thread in a 25-second long poll.
+        val updates = runCatching { getUpdates(settings.telegramOffset, timeoutSeconds = 0) }.getOrDefault(emptyList())
         process(updates, settings, contacts, log)
     }
 
@@ -72,53 +88,53 @@ class TelegramBot(private val context: Context, private val token: String) {
         log: EventLog,
     ) {
         var offset = settings.telegramOffset
-        run {
-            for (update in updates) {
-                offset = maxOf(offset, update.updateId + 1)
-                // Persist the offset first: a restart must not replay /lock, /dead or /wipe.
-                settings.telegramOffset = offset
-                // The first private message is what tells the app who the owner is. This has to
-                // happen before the command check, and it must not depend on the message being a
-                // command: a plain "hi" or "/start" is enough, and the bot token itself is the
-                // secret that keeps strangers out.
-                if (update.isPrivateChat && update.senderId.isNotEmpty() && contacts.ownerTelegramId.isEmpty()) {
-                    contacts.ownerTelegramId = update.senderId
-                    settings.ownerChatId = update.chatId
-                    log.add(
-                        LogEntry(
-                            System.currentTimeMillis(),
-                            "اتعرف على صاحب التليفون",
-                            "الشات الخاص ${update.senderId} بقى صاحب الأوامر والتنبيهات.",
-                            update.senderId,
-                        )
-                    )
-                }
-
-                val text = update.text
-                if (text.isNullOrBlank() || !text.startsWith("/")) continue
-
-                if (!update.isPrivateChat) {
-                    log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", text, update.chatId))
-                    continue
-                }
-                if (!contacts.canCommand(update.senderId)) {
-                    log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", text, update.senderId))
-                    continue
-                }
-                if (update.senderId == contacts.ownerTelegramId) settings.ownerChatId = update.chatId
-                else if (contacts.ownerTelegramId.isEmpty() && update.isPrivateChat) {
-                    // The first private message to the bot from the owner becomes the alert target.
-                    contacts.ownerTelegramId = update.senderId
-                    settings.ownerChatId = update.chatId
-                }
-
-                val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
-                    .getOrElse { "حصل خطأ: ${it.message}" }
-                val delivered = runCatching { sendMessage(update.chatId, reply) }.getOrDefault(false)
-                if (!delivered) {
-                    log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", text, update.chatId))
-                }
+        for (update in updates) {
+            // Handle the update before acknowledging it. If handling fails or the process dies,
+            // Telegram will return it again instead of silently losing a security command.
+            processUpdate(update, settings, contacts, log)
+            offset = maxOf(offset, update.updateId + 1)
+            check(settings.commitTelegramOffset(offset)) {
+                "Could not persist Telegram update offset"
             }
+        }
+    }
+
+    private fun processUpdate(
+        update: Update,
+        settings: VigilSettings,
+        contacts: TrustedContacts,
+        log: EventLog,
+    ) {
+        // The owner identity must be configured locally before the bot accepts commands.
+        // Never let the first person who discovers the bot claim ownership.
+        if (contacts.ownerTelegramId.isNotBlank() &&
+            update.isPrivateChat &&
+            update.senderId == contacts.ownerTelegramId
+        ) {
+            settings.ownerChatId = update.chatId
+        }
+
+        val text = update.text
+        if (text.isNullOrBlank() || !text.startsWith("/")) return
+        val commandName = text.trim().substringBefore(" ").take(32)
+
+        if (!update.isPrivateChat) {
+            log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", "تم رفض الأمر /$commandName من شات غير خاص.", update.chatId))
+            return
+        }
+        if (contacts.ownerTelegramId.isBlank()) {
+            log.add(LogEntry(System.currentTimeMillis(), "البوت مستني ربط المالك", "لازم تدخل Telegram ID من إعدادات Vigil قبل استقبال الأوامر.", update.senderId))
+            return
+        }
+        if (!contacts.canCommand(update.senderId)) {
+            log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", "تم رفض الأمر /$commandName من حساب غير موثوق.", update.senderId))
+            return
+        }
+        val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
+            .getOrElse { "حصل خطأ: ${it.message}" }
+        val delivered = runCatching { sendMessage(update.chatId, reply) }.getOrDefault(false)
+        if (!delivered) {
+            log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", "فشل إرسال رد الأمر /$commandName؛ تم حذف الوسائط السرية من السجل.", update.chatId))
         }
     }
 
@@ -130,8 +146,12 @@ class TelegramBot(private val context: Context, private val token: String) {
         val isPrivateChat: Boolean,
     )
 
-    private fun getUpdates(offset: Long): List<Update> {
-        val body = get("https://api.telegram.org/bot$token/getUpdates?timeout=25&offset=$offset")
+    private fun getUpdates(offset: Long, timeoutSeconds: Int = 25): List<Update> {
+        val body = get(
+            "https://api.telegram.org/bot$token/getUpdates?timeout=$timeoutSeconds&offset=$offset",
+            connectTimeoutMs = if (timeoutSeconds == 0) 5_000 else 10_000,
+            readTimeoutMs = if (timeoutSeconds == 0) 5_000 else 35_000,
+        )
         val root = JSONObject(body)
         if (!root.optBoolean("ok")) error("telegram not ok")
         val result = root.optJSONArray("result") ?: return emptyList()
@@ -182,11 +202,15 @@ class TelegramBot(private val context: Context, private val token: String) {
         }
     }
 
-    private fun get(url: String): String {
+    private fun get(
+        url: String,
+        connectTimeoutMs: Int = 10_000,
+        readTimeoutMs: Int = 35_000,
+    ): String {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = 30_000
-            readTimeout = 35_000
+            connectTimeout = connectTimeoutMs
+            readTimeout = readTimeoutMs
         }
         return try {
             connection.inputStream.bufferedReader().use { it.readText() }

@@ -27,9 +27,9 @@ object LocationHelper {
     @SuppressLint("MissingPermission")
     fun fresh(context: Context, timeoutMillis: Long = 12_000): Location? {
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
-        val provider = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-            .firstOrNull { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
-            ?: return null
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+            .filter { runCatching { manager.isProviderEnabled(it) }.getOrDefault(false) }
+        if (providers.isEmpty()) return null
         val latch = java.util.concurrent.CountDownLatch(1)
         var result: Location? = null
         val listener = object : android.location.LocationListener {
@@ -42,10 +42,13 @@ object LocationHelper {
             @Deprecated("Deprecated in Java")
             override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
         }
-        val registered = runCatching {
-            manager.requestSingleUpdate(provider, listener, android.os.Looper.getMainLooper())
-            true
-        }.getOrDefault(false)
+        // Ask every enabled provider: indoors GPS may never fix while network location can.
+        val registered = providers.any { provider ->
+            runCatching {
+                manager.requestSingleUpdate(provider, listener, android.os.Looper.getMainLooper())
+                true
+            }.getOrDefault(false)
+        }
         if (!registered) return null
         runCatching { latch.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS) }
         runCatching { manager.removeUpdates(listener) }

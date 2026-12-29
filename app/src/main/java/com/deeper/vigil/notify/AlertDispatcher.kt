@@ -13,64 +13,43 @@ import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * One place that decides where an alert goes: the on-device log, then Telegram to the owner
- * and every Telegram contact, then email to the owner and every email contact.
- *
- * Sends are fire-and-forget on a small executor; a failure is written to the log rather than lost.
+ * Routes alerts to configured owner destinations and retains alerts until every configured
+ * destination confirms acceptance. Queue flushing is synchronous on the caller's worker thread.
  */
 object AlertDispatcher {
 
     private val executor = Executors.newSingleThreadExecutor()
 
     fun dispatch(context: Context, title: String, detail: String, actor: String = "التليفون") {
-        val log = EventLog(context)
-        log.add(LogEntry(System.currentTimeMillis(), title, detail, actor))
-
-        if (!isOnline(context)) {
-            // Nothing can leave the phone right now; keep it and send when the radio is back.
-            PendingAlerts(context).add(title, detail)
-            return
+        val appContext = context.applicationContext
+        val log = EventLog(appContext)
+        // Persist before attempting network delivery. A process death must not lose an alert
+        // merely because the asynchronous sender had not started yet.
+        runCatching {
+            log.tryAdd(LogEntry(System.currentTimeMillis(), title, detail, actor))
         }
 
-        val settings = VigilSettings(context)
-        val contacts = TrustedContacts(context)
-
-        val emailRecipients = buildList {
-            if (settings.emailConfigured) {
-                if (settings.alertEmail.isNotEmpty()) add(settings.alertEmail)
-                addAll(contacts.emails())
+        val queued = runCatching {
+            PendingAlerts(appContext).add(title, detail)
+            true
+        }.getOrElse {
+            runCatching {
+                log.tryAdd(
+                    LogEntry(
+                        System.currentTimeMillis(),
+                        "تعذر حفظ التنبيه المعلق",
+                        "لم يتمكن Vigil من حفظ التنبيه محليًا؛ تحقق من مساحة التخزين وسلامة قائمة التنبيهات.",
+                        actor,
+                    )
+                )
             }
+            false
         }
-        val smtpUser = settings.smtpUser
-        val smtpPassword = settings.smtpPassword
-        val emailSubject = title
-        val emailBody = detail
+        if (!queued || !isOnline(appContext)) return
 
-        val targets = buildList {
-            if (settings.telegramBotToken.isNotEmpty()) {
-                if (contacts.ownerTelegramId.isNotEmpty()) add(contacts.ownerTelegramId)
-                addAll(contacts.telegramIds())
-            }
-        }
-        if (emailRecipients.isNotEmpty() && smtpUser.isNotEmpty()) {
-            executor.execute {
-                runCatching {
-                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, emailSubject, emailBody)
-                }.onFailure {
-                    log.add(LogEntry(System.currentTimeMillis(), "الإيميل مابعتش", it.message.orEmpty(), smtpUser))
-                }
-            }
-        }
-
-        if (targets.isEmpty() || settings.telegramBotToken.isEmpty()) return
-
-        val token = settings.telegramBotToken
-        val text = "$title\n$detail"
-        executor.execute {
-            targets.distinct().forEach { chatId ->
-                runCatching { sendTelegram(token, chatId, text) }
-                    .onFailure { log.add(LogEntry(System.currentTimeMillis(), "التنبيه مابعتش", it.message.orEmpty(), chatId)) }
-            }
+        // The queue remains authoritative; a failed or interrupted flush leaves the item pending.
+        runCatching {
+            executor.execute { runCatching { flushQueue(appContext) } }
         }
     }
 
@@ -81,14 +60,114 @@ object AlertDispatcher {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
-    /** Sends whatever was queued while the phone had no connection. */
-    fun flushQueue(context: Context) {
-        if (!isOnline(context)) return
-        val pending = PendingAlerts(context)
-        val items = pending.list()
-        if (items.isEmpty()) return
-        pending.clear()
-        items.forEach { item -> dispatch(context, item.title, item.detail, "التليفون (متأخر)") }
+    /**
+     * Retries a small batch synchronously. Items are removed only after every currently
+     * configured destination accepts them. If one destination fails, already successful
+     * destinations may receive a duplicate on retry, but no configured recipient is silently
+     * skipped. A process death before removal can also cause a duplicate.
+     */
+    @Synchronized
+    fun flushQueue(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val pending = PendingAlerts(appContext)
+        if (!isOnline(appContext)) return pending.list().isEmpty()
+        pending.list().take(MAX_FLUSH_BATCH).forEach { item ->
+            val delivered = runCatching {
+                sendToConfiguredDestinations(appContext, item)
+            }.getOrDefault(false)
+            if (delivered) {
+                runCatching { pending.remove(item) }
+            }
+            // A failing alert must not block newer ones behind it; it stays queued and
+            // is retried on the next flush while the rest of the batch proceeds.
+        }
+        // More than one batch may be queued; the caller must retry until the durable queue drains.
+        return pending.list().isEmpty()
+    }
+
+    @Synchronized
+    private fun sendToConfiguredDestinations(context: Context, item: PendingAlert): Boolean {
+        val title = item.title
+        val detail = item.detail
+        val settings = VigilSettings(context)
+        val contacts = TrustedContacts(context)
+        val emailRecipients = if (settings.emailConfigured) {
+            buildList {
+                if (settings.alertEmail.isNotBlank()) add(settings.alertEmail)
+                addAll(contacts.emails())
+            }.distinct()
+        } else {
+            emptyList()
+        }
+        val smtpUser = settings.smtpUser
+        val smtpPassword = settings.smtpPassword
+        val token = settings.telegramBotToken
+        val telegramTargets = buildList {
+            if (token.isNotBlank()) {
+                if (contacts.ownerTelegramId.isNotBlank()) add(contacts.ownerTelegramId)
+                addAll(contacts.telegramIds())
+            }
+        }.distinct()
+
+        var hasConfiguredDestination = false
+        var allDestinationsDelivered = true
+        val log = EventLog(context)
+
+        if (emailRecipients.isNotEmpty() && smtpUser.isNotBlank() && smtpPassword.isNotBlank()) {
+            hasConfiguredDestination = true
+            if (!item.emailPermanentlyFailed) {
+                runCatching {
+                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, title, detail)
+                }.onFailure { error ->
+                    if (error is EmailPermanentFailureException) {
+                        // Permanent rejection (e.g. 535 bad app password): retrying unchanged
+                        // credentials only spams the log. Keep the alert for other destinations
+                        // and retry email only after the owner saves new credentials.
+                        runCatching { PendingAlerts(context).markEmailPermanentlyFailed(item) }
+                    } else {
+                        allDestinationsDelivered = false
+                    }
+                    log.tryAdd(
+                        LogEntry(
+                            System.currentTimeMillis(),
+                            "الإيميل مابعتش",
+                            error.message.orEmpty(),
+                            smtpUser,
+                        )
+                    )
+                }
+            }
+        }
+
+        if (token.isNotBlank() && telegramTargets.isNotEmpty()) {
+            hasConfiguredDestination = true
+            if (!item.telegramDelivered) {
+                val text = "$title\n$detail"
+                var telegramOk = true
+                telegramTargets.forEach { chatId ->
+                    runCatching { sendTelegram(token, chatId, text) }
+                        .onFailure {
+                            telegramOk = false
+                            allDestinationsDelivered = false
+                            log.tryAdd(
+                                LogEntry(
+                                    System.currentTimeMillis(),
+                                    "التنبيه مابعتش",
+                                    it.message.orEmpty(),
+                                    chatId,
+                                )
+                            )
+                        }
+                }
+                if (telegramOk) {
+                    // Record acceptance so a retry for another destination (e.g. failing
+                    // email) never spams Telegram with the same alert again.
+                    runCatching { PendingAlerts(context).markTelegramDelivered(item) }
+                }
+            }
+        }
+
+        return hasConfiguredDestination && allDestinationsDelivered
     }
 
     private fun sendTelegram(token: String, chatId: String, text: String) {
@@ -106,9 +185,21 @@ object AlertDispatcher {
             readTimeout = 15_000
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
-        connection.outputStream.use { it.write(body) }
-        val code = connection.responseCode
-        connection.disconnect()
-        if (code !in 200..299) error("telegram http $code")
+        try {
+            connection.outputStream.use { it.write(body) }
+            val code = connection.responseCode
+            val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()
+                ?.use { it.readText() }
+                .orEmpty()
+            val accepted = runCatching { JSONObject(response).optBoolean("ok", false) }.getOrDefault(false)
+            if (code !in 200..299 || !accepted) {
+                error("Telegram rejected alert (HTTP $code)")
+            }
+        } finally {
+            connection.disconnect()
+        }
     }
+
+    private const val MAX_FLUSH_BATCH = 3
 }

@@ -40,9 +40,7 @@ object AdminActions {
         if (!manager.isAdminActive(admin)) return
         runCatching {
             manager.setPasswordQuality(admin, DevicePolicyManager.PASSWORD_QUALITY_SOMETHING)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                manager.setPasswordMinimumLength(admin, 4)
-            }
+            manager.setPasswordMinimumLength(admin, 4)
         }
     }
 

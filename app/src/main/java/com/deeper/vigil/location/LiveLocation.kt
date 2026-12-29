@@ -21,40 +21,51 @@ object LiveLocation {
     @Volatile
     private var stopAt: Long = 0L
 
+    @Volatile
+    private var generation: Long = 0L
+
     val running: Boolean get() = worker?.isAlive == true
 
+    @Synchronized
     fun start(context: Context) {
         if (running) {
             stopAt = System.currentTimeMillis() + WINDOW_MS
             return
         }
+        val gen = ++generation
         stopAt = System.currentTimeMillis() + WINDOW_MS
         worker = Thread({
-            while (System.currentTimeMillis() < stopAt) {
+            while (gen == generation && System.currentTimeMillis() < stopAt) {
                 val fix = LocationHelper.fresh(context, 12_000)
                 val text = if (fix == null) {
                     "مش قادر أجيب موقع جديد دلوقتي. يا الصلاحية مش ممنوحة، يا الموقع مقفول."
                 } else {
                     LocationHelper.describe(fix)
                 }
+                if (gen != generation) return@Thread
                 AlertDispatcher.dispatch(context, "موقع مباشر", text, "التليفون")
                 runCatching { Thread.sleep(INTERVAL_MS) }
             }
-            AlertDispatcher.dispatch(
-                context,
-                "الموقع المباشر وقف",
-                "خلصت الـ15 دقيقة. ابعت /loc تاني لو عايزه من جديد.",
-                "التليفون",
-            )
-            worker = null
+            if (gen == generation) {
+                AlertDispatcher.dispatch(
+                    context,
+                    "الموقع المباشر وقف",
+                    "خلصت الـ15 دقيقة. ابعت /loc تاني لو عايزه من جديد.",
+                    "التليفون",
+                )
+                worker = null
+            }
         }, "vigil-live-location").apply {
             isDaemon = true
             start()
         }
     }
 
+    @Synchronized
     fun stop(context: Context) {
+        generation++
         stopAt = 0L
+        worker?.interrupt()
         worker = null
         AlertDispatcher.dispatch(context, "الموقع المباشر اتوقف", "بأمر منك.", "التليفون")
     }

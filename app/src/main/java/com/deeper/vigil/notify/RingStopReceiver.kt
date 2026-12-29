@@ -6,7 +6,7 @@ import android.content.Intent
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.LogEntry
 
-/** The "قفّل الرنة" button on the ring notification. */
+/** Stops the active remote ring from its lock-screen notification action. */
 class RingStopReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         RingState.stop(context)

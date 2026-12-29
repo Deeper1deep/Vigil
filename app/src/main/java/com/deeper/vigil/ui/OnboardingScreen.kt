@@ -160,7 +160,7 @@ fun OnboardingScreen(
             Column {
                 PermissionRow(
                     title = "مدير الجهاز",
-                    subtitle = "يمنع إلغاء التثبيت ويقفل التليفون",
+                    subtitle = "يقفل التليفون ويمسحه عن بُعد، وينبّهك لو اتوقف",
                     granted = snapshot.deviceAdmin,
                     icon = Icons.Filled.Lock,
                 ) { context.startActivity(requestDeviceAdminIntent(context)) }
@@ -238,10 +238,10 @@ fun OnboardingScreen(
                 Divider()
                 PermissionRow(
                     title = "استثناء البطارية",
-                    subtitle = "يمنع النظام إنه يوقفه في الخلفية",
+                    subtitle = "يفتح إعدادات تحسين البطارية؛ السماح بالعمل في الخلفية يظل خاضعًا لسياسة أندرويد والشركة المصنعة",
                     granted = snapshot.batteryExempt,
                     icon = Icons.Filled.CheckCircle,
-                ) { context.startActivity(batterySettingsIntent(context)) }
+                ) { context.startActivity(batterySettingsIntent()) }
                 Divider()
                 PermissionRow(
                     title = "صلاحية عدم الإزعاج",
