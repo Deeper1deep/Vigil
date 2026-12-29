@@ -41,7 +41,7 @@ class IntruderAttemptTracker(
     }
 
     /**
-     * Returns an event only when the owner successfully unlocks after reaching the threshold
+     * Returns an event only when the owner successfully unlocks after a failed attempt
      * inside the configured window. State is always reset after a successful unlock.
      */
     fun recordSuccessfulUnlock(): BreakInEvent? = synchronized(LOCK) {
@@ -65,7 +65,7 @@ class IntruderAttemptTracker(
 
     companion object {
         private val LOCK = Any()
-        const val DEFAULT_THRESHOLD = 2
+        const val DEFAULT_THRESHOLD = 1
         const val DEFAULT_WINDOW_MS = 10 * 60 * 1000L
     }
 }
