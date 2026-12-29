@@ -10,7 +10,10 @@ import com.deeper.vigil.service.VigilService
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_LOCKED_BOOT_COMPLETED) return
+        if (action != Intent.ACTION_BOOT_COMPLETED &&
+            action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) return
         val settings = VigilSettings(context)
         if (!settings.hasLockCode) return
         if (settings.serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {

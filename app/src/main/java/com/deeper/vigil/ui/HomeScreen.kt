@@ -63,7 +63,7 @@ fun HomeScreen(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("Vigil", color = VigilColors.Text, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-                Text("Galaxy A35", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                Text(android.os.Build.MODEL ?: "جهازك", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
             }
             Box(
                 Modifier

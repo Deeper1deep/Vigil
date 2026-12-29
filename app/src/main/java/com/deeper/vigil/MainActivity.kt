@@ -49,6 +49,12 @@ import com.deeper.vigil.ui.theme.VigilColors
 import com.deeper.vigil.ui.theme.VigilTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onStop() {
+        super.onStop()
+        // Leaving the app ends the session: whoever picks the phone up next must enter the code.
+        if (!isChangingConfigurations) AppSession.unlocked = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Every start reconciles the icon with the saved choice, so an update or a crash can never
@@ -60,18 +66,24 @@ class MainActivity : ComponentActivity() {
                     val settings = remember { VigilSettings(this) }
                     // Read the protected hash before checking availability: a decryption failure
                     // during this read must flip the store to unavailable before UI routing.
-                    val hasLockCode = settings.hasLockCode
-                    var unlocked by remember { mutableStateOf(AppSession.unlocked) }
+                    var hasLockCode by remember { mutableStateOf(settings.hasLockCode) }
+                    val unlocked = AppSession.unlocked
                     // The dial code only finds the app. Getting in still needs the owner's code,
                     // otherwise anyone holding the phone could change the PIN, the bot token and
                     // the trusted contacts.
                     if (!settings.secureStorageAvailable) {
                         SecureStorageUnavailableScreen()
-                    } else if (hasLockCode && !unlocked) {
+                    } else if (!hasLockCode) {
+                        // No code means anyone holding the phone owns the settings. Force one
+                        // before the app can be used at all.
+                        SetLockCodeScreen(settings) {
+                            hasLockCode = true
+                            AppSession.unlocked = true
+                        }
+                    } else if (!unlocked) {
                         LockScreen(
                             onUnlocked = { breakIn ->
                                 AppSession.unlocked = true
-                                unlocked = true
                                 if (breakIn) {
                                     AlertDispatcher.dispatch(
                                         this,
@@ -101,6 +113,63 @@ class MainActivity : ComponentActivity() {
 
 
 @Composable
+private fun SetLockCodeScreen(settings: VigilSettings, onDone: () -> Unit) {
+    var code by remember { mutableStateOf("") }
+    var confirm by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    Surface(Modifier.fillMaxSize(), color = VigilColors.Bg) {
+        Column(
+            Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        ) {
+            Text("اعمل كود قفل الأول", color = VigilColors.Text,
+                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(8.dp))
+            Text("من غير كود أي حد يمسك التليفون يقدر يغيّر إعدادات الحماية. اختار كود من 4 لـ8 أرقام.",
+                color = VigilColors.TextSecondary)
+            Spacer(Modifier.height(16.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = code,
+                onValueChange = { code = it.filter { ch -> ch.isDigit() }.take(8) },
+                label = { Text("كود القفل") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                ),
+            )
+            Spacer(Modifier.height(12.dp))
+            androidx.compose.material3.OutlinedTextField(
+                value = confirm,
+                onValueChange = { confirm = it.filter { ch -> ch.isDigit() }.take(8) },
+                label = { Text("اكتبه تاني") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword,
+                ),
+            )
+            if (error.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(error, color = VigilColors.Bad)
+            }
+            Spacer(Modifier.height(16.dp))
+            androidx.compose.material3.Button(onClick = {
+                when {
+                    code.length < 4 -> error = "الكود لازم يكون 4 أرقام على الأقل."
+                    code != confirm -> error = "الكودين مش زي بعض. جرّب تاني."
+                    else -> {
+                        settings.lockCodeHash = com.deeper.vigil.security.SecretHash.hash(code)
+                        settings.lockCodeLength = code.length
+                        onDone()
+                    }
+                }
+            }) { Text("احفظ الكود") }
+        }
+    }
+}
+
+@Composable
 private fun SecureStorageUnavailableScreen() {
     Surface(Modifier.fillMaxSize(), color = VigilColors.Bg) {
         Column(
@@ -128,10 +197,9 @@ private fun SecureStorageUnavailableScreen() {
     }
 }
 
-/** Whether the owner has already unlocked this run of the app. Cleared when the process dies. */
+/** Unlock state for this foreground session only; relocked whenever the app leaves foreground. */
 object AppSession {
-    @Volatile
-    var unlocked: Boolean = false
+    var unlocked: Boolean by mutableStateOf(false)
 }
 
 @Composable
@@ -237,10 +305,30 @@ private fun VigilApp() {
                                     "انت",
                                 )
                             }
-                            androidx.compose.material3.Text(
-                                "اتبعت طلب الموقع. النتيجة هتوصلك على تيليجرام والإيميل وتتسجل في السجل.",
-                                modifier = androidx.compose.ui.Modifier.padding(16.dp),
-                            )
+                            val locationHistory = remember {
+                                runCatching {
+                                    com.deeper.vigil.data.EventLog(context).list()
+                                        .filter { it.title.contains("موقع") }
+                                        .take(20)
+                                }.getOrDefault(emptyList())
+                            }
+                            Column(Modifier.padding(16.dp)) {
+                                Text(
+                                    "اتبعت طلب الموقع. النتيجة هتوصلك على تيليجرام والإيميل.",
+                                    color = VigilColors.Text,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Text("آخر المواقع المسجلة", color = VigilColors.TextSecondary)
+                                if (locationHistory.isEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("مفيش مواقع متسجلة لسه.", color = VigilColors.TextTertiary)
+                                }
+                                locationHistory.forEach { entry ->
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(entry.title, color = VigilColors.Text)
+                                    Text(entry.detail, color = VigilColors.TextTertiary)
+                                }
+                            }
                         }
                         2 -> LogScreen()
                         3 -> ControlScreen()

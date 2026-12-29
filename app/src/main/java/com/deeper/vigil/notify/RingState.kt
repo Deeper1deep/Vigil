@@ -60,7 +60,7 @@ object RingState {
             .setContentText("دوس «قفّل الرنة» لو خلاص")
             .setOngoing(true)
             .setAutoCancel(false)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setCategory(Notification.CATEGORY_ALARM)
             .addAction(Notification.Action.Builder(null, "قفّل الرنة", stopIntent).build())
             .build()

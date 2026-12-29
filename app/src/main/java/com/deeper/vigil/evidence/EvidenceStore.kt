@@ -277,6 +277,24 @@ class EvidenceStore(context: Context) {
         }
     }
 
+    /** New SMTP credentials may fix a 535: let email targets retry instead of failing forever. */
+    fun clearPermanentEmailFailures(): Boolean = synchronized(INDEX_LOCK) {
+        val records = readRecords()
+        saveRecords(records.map { record ->
+            val kept = record.permanentlyFailedTargets.filterNot { it.startsWith("email:") }.toSet()
+            if (kept == record.permanentlyFailedTargets) record
+            else record.copy(
+                permanentlyFailedTargets = kept,
+                state = if (record.state == EvidenceDeliveryState.FAILED_PERMANENT) {
+                    EvidenceDeliveryState.PENDING
+                } else {
+                    record.state
+                },
+            )
+        })
+        true
+    }
+
     fun markTargetDelivered(id: String, target: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
         it.copy(
             state = EvidenceDeliveryState.PENDING,

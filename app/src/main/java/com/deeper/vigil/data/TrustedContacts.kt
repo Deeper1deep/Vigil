@@ -117,12 +117,16 @@ class TrustedContacts(context: Context) {
         return list().any { it.channel == ContactChannel.TELEGRAM && it.value == clean }
     }
 
-    /** The bot answers only the owner and Telegram contacts. Everyone else is ignored. */
+    /**
+     * Commands are owner-only. Trusted contacts receive alerts; they must never be able to
+     * track location, disarm the lock, or attempt a wipe if their account is compromised.
+     */
     fun canCommand(senderId: String): Boolean {
         val clean = senderId.trim().removePrefix("@")
-        if (clean.isEmpty()) return false
-        return clean == ownerTelegramId || isTrusted(clean)
+        return clean.isNotEmpty() && clean == ownerTelegramId
     }
+
+    fun isOwner(senderId: String): Boolean = canCommand(senderId)
 
     /** Everyone who gets the alerts: the owner plus every contact, each on its own channel. */
     fun alertRecipients(): List<TrustedContact> = list()

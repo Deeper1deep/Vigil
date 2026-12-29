@@ -160,7 +160,7 @@ fun OnboardingScreen(
             Column {
                 PermissionRow(
                     title = "مدير الجهاز",
-                    subtitle = "يمنع إلغاء التثبيت ويقفل التليفون",
+                    subtitle = "يقفل التليفون ويمسحه عن بُعد، وينبّهك لو اتوقف",
                     granted = snapshot.deviceAdmin,
                     icon = Icons.Filled.Lock,
                 ) { context.startActivity(requestDeviceAdminIntent(context)) }

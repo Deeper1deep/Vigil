@@ -28,6 +28,7 @@ import com.deeper.vigil.security.AdminActions
 class VigilService : Service() {
 
     private var bot: TelegramBot? = null
+    private var botToken: String = ""
     private var simReceiver: BroadcastReceiver? = null
     private var systemReceiver: BroadcastReceiver? = null
     @Volatile
@@ -153,7 +154,8 @@ class VigilService : Service() {
                                 "التليفون",
                             )
                         } else {
-                            AlertDispatcher.flushQueue(this@VigilService)
+                            Thread { runCatching { AlertDispatcher.flushQueue(applicationContext) } }
+                                .apply { isDaemon = true }.start()
                         }
                     }
                     Intent.ACTION_BATTERY_LOW -> {
@@ -247,8 +249,13 @@ class VigilService : Service() {
     }
 
     private fun startBotIfConfigured() {
-        if (bot != null) return
         val token = VigilSettings(this).telegramBotToken
+        if (bot != null && token == botToken) return
+        // Token changed (or cleared) in settings: restart polling on the new one instead of
+        // silently keeping the old bot alive until the process dies.
+        bot?.stop()
+        bot = null
+        botToken = token
         if (token.isNotEmpty()) {
             bot = TelegramBot(this, token).also { it.start() }
         }

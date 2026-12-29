@@ -217,7 +217,7 @@ fun LockScreen(
         )
         Spacer(Modifier.height(10.dp))
         Text(
-            "الموقع بيتبعت لصاحبه كل 10 دقايق",
+            "صاحب التليفون يقدر يطلب موقعه في أي وقت",
             color = VigilColors.TextTertiary,
             style = MaterialTheme.typography.labelSmall,
         )

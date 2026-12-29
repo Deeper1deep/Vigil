@@ -313,6 +313,10 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                             com.deeper.vigil.notify.PendingAlerts(context)
                                 .clearEmailPermanentFailures()
                         }
+                        runCatching {
+                            com.deeper.vigil.evidence.EvidenceStore(context)
+                                .clearPermanentEmailFailures()
+                        }
                         hasSmtpPassword = true
                         smtpPassword = ""
                     }
@@ -347,6 +351,23 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Text(diag, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
                 PrimaryButton(text = "حدّث التشخيص", onClick = { diag = Diagnostics.report(context) })
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(text = "ابعت تنبيه تجريبي", onClick = {
+                    com.deeper.vigil.notify.AlertDispatcher.dispatch(
+                        context,
+                        "تنبيه تجريبي من Vigil",
+                        "لو وصلك ده على تيليجرام والإيميل، التنبيهات شغالة.",
+                        "انت",
+                    )
+                })
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "إنشاء بوت: افتح @BotFather في تيليجرام، ابعت /newbot، وخد التوكن وحطه فوق. " +
+                        "كلمة سر تطبيق جوجل: فعّل التحقق بخطوتين، بعدين من إعدادات حساب جوجل ← كلمات سر التطبيقات اعمل واحدة لـVigil وحطها في خانة الإيميل. " +
+                        "المسافات اللي جوجل بتعرضها بيها مش مشكلة، التطبيق بيشيلها.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
             }
         }
 

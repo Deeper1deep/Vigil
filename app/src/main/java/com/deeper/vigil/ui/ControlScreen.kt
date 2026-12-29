@@ -66,10 +66,13 @@ import java.util.Locale
 private data class Command(val name: String, val description: String, val destructive: Boolean = false)
 
 private val COMMANDS = listOf(
-    Command("/lock", "قفل التليفون بكود جديد"),
+    Command("/lock", "قفل التليفون دلوقتي"),
     Command("/ring", "رن بأعلى صوت حتى لو صامت"),
     Command("/ring stop", "اقفل الرنة لو شغالة"),
-    Command("/loc", "آخر موقع معروف، مع عمره"),
+    Command("/loc", "موقع مباشر 15 دقيقة"),
+    Command("/loc now", "آخر موقع معروف، مع عمره"),
+    Command("/loc stop", "اقفل الموقع المباشر"),
+    Command("/net", "اختصارات وضع الطيران والبيانات"),
     Command("/status", "حالة الحماية والبطارية"),
     Command("/diag", "تشخيص كل الصلاحيات والخدمات"),
     Command("/dead", "الوضع الميت — شاشة سودة"),
