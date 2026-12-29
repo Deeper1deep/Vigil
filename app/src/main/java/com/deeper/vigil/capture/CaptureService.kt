@@ -70,7 +70,33 @@ class CaptureService : Service() {
         val onlySteps = intent?.getStringArrayListExtra(EXTRA_STEPS)
             ?.mapNotNull { runCatching { CapturePolicy.Step.valueOf(it) }.getOrNull() }
             ?.takeIf { it.isNotEmpty() }
-        startForegroundWithType()
+        val settings = VigilSettings(this)
+        val requestedPlan = onlySteps ?: CapturePolicy.plan(
+            settings.capturePhotos,
+            settings.captureVideos,
+            settings.captureAudio,
+        )
+        if (!hasPermission(Manifest.permission.CAMERA)) {
+            log("تعذر بدء التصوير", "صلاحية الكاميرا مش ممنوحة")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val microphoneNeeded = requestedPlan.any {
+            it == CapturePolicy.Step.AUDIO ||
+                it == CapturePolicy.Step.FRONT_VIDEO ||
+                it == CapturePolicy.Step.BACK_VIDEO
+        } && hasPermission(Manifest.permission.RECORD_AUDIO)
+        try {
+            startForegroundWithType(microphoneNeeded)
+        } catch (error: Exception) {
+            // Android may reject camera/microphone foreground-service promotion when
+            // the start is not eligible under while-in-use restrictions. Do not crash:
+            // ask the owner to initiate capture from the visible notification instead.
+            log("تعذر بدء التصوير من الخلفية", error.message ?: "Android رفض تشغيل خدمة الكاميرا")
+            postTapToStart(this)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (running) return START_NOT_STICKY
         // Reset cancellation only when a genuinely new capture task is about to start.
         // A duplicate start must never undo a Stop request for the active task.
@@ -88,7 +114,7 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startForegroundWithType() {
+    private fun startForegroundWithType(includeMicrophone: Boolean) {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "حماية Vigil", NotificationManager.IMPORTANCE_LOW)
@@ -102,11 +128,9 @@ class CaptureService : Service() {
             .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIFICATION_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-            )
+            val foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                if (includeMicrophone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+            startForeground(NOTIFICATION_ID, notification, foregroundType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
