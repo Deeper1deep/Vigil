@@ -101,7 +101,7 @@ object EvidenceDelivery {
                             appPassword = settings.smtpPassword,
                             recipients = emailRecipients,
                             title = "VIGIL - SECURITY EVIDENCE ALERT",
-                            detail = "اتحفظ ملف دليل على التليفون واترفق مع الرسالة دي.\nالحدث: ${record.eventId}\nالنوع: ${record.mediaType.mimeType}\nآخر موقع معروف: ${record.location.ifBlank { "مش متاح" }}",
+                            detail = "Security evidence event: ${record.eventId}\nCaptured: ${record.createdAt}\nCamera/media source: ${record.source}\nMedia type: ${record.mediaType.mimeType}\nDevice: ${android.os.Build.MODEL ?: "Unknown"}\nAvailable location: ${record.location.ifBlank { "Unavailable" }}",
                             attachment = EmailAttachment(
                                 file = file,
                                 mimeType = record.mediaType.mimeType,
