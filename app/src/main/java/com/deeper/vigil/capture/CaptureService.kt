@@ -1,6 +1,7 @@
 package com.deeper.vigil.capture
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -157,6 +158,7 @@ class CaptureService : Service() {
         } ?: throw IllegalStateException("الكاميرا مش متاحة")
     }
 
+    @SuppressLint("MissingPermission") // checked explicitly on the next line
     private fun openCamera(id: String, handler: Handler): CameraDevice {
         check(hasPermission(Manifest.permission.CAMERA)) { "صلاحية الكاميرا مش ممنوحة" }
         val latch = CountDownLatch(1)
