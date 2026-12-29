@@ -216,7 +216,7 @@ class VigilSettings(context: Context) {
     /** Owner-controlled master switch for camera evidence; disabled on fresh installs. */
     var dualCameraEvidenceEnabled: Boolean
         get() = prefs.getBoolean("dual_camera_evidence_enabled", false)
-        set(value) = prefs.edit().putBoolean("dual_camera_evidence_enabled", value).commit()
+        set(value) { prefs.edit().putBoolean("dual_camera_evidence_enabled", value).apply() }
 
     var capturePhotos: Boolean
         get() = prefs.getBoolean(KEY_CAPTURE_PHOTOS, true)
