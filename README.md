@@ -1,0 +1,19 @@
+# Vigil
+
+Vigil is an Android anti-theft application with owner-authenticated remote controls, device protection actions, alerts, encrypted evidence storage, and Telegram/email delivery.
+
+## Dual Camera Evidence
+
+The optional DUAL CAMERA EVIDENCE workflow is controlled from Settings and is disabled by default. The owner must enable it and grant Android camera permission. The capture flow can save front/rear photographs and front/rear videos (10 seconds each) under one event ID. The current capture implementation runs cameras sequentially for compatibility; simultaneous front/rear operation is not claimed.
+
+Evidence is imported into Vigil's app-private encrypted evidence store. Delivery reuses the existing Telegram and SMTP paths and durable WorkManager retry queue. Telegram uses photo upload for supported image sizes and video upload for MP4 video; large images may be sent as documents. Email attachments respect the existing conservative size ceiling. Evidence remains stored according to the existing evidence-store lifecycle until owner deletion or the established storage policy.
+
+Android may refuse camera starts from the background, particularly on newer releases. Vigil does not bypass runtime permissions, Android camera/microphone privacy indicators, or foreground-service notification requirements. A foreground-service notification is shown while capture is active. Hardware and OEM behavior must be validated on physical devices.
+
+## Build
+
+Use Android Studio or the repository's GitHub Actions workflow. Release signing requires the documented GitHub Actions secrets in RELEASE_CHECKLIST.md. Do not commit keystores, Telegram tokens, SMTP passwords, or signing credentials.
+
+## Security
+
+Read SECURITY_REVIEW.md before testing or releasing. This project is not vulnerability-free; the review records verified protections, platform limitations, and outstanding validation.

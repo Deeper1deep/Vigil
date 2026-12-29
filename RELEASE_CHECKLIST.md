@@ -19,3 +19,17 @@ bash ci/verify-release.sh app/build/outputs/apk/release/app-release.apk
 ```
 
 Never commit keystores, passwords, bot tokens, SMTP credentials, or the full fingerprint as a substitute for secret management.
+
+
+## Dual Camera Evidence validation
+
+- [ ] Confirm owner explicitly enables DUAL CAMERA EVIDENCE; verify the default is disabled on a fresh install.
+- [ ] Verify front and rear photos are stored encrypted and share one event ID.
+- [ ] Verify front and rear videos are each 10 seconds on physical devices.
+- [ ] Verify Telegram uses sendPhoto for eligible photos, sendVideo for MP4 videos, and document fallback for photos above Telegram's photo limit.
+- [ ] Verify Telegram upload failures retry without resending already-delivered destinations.
+- [ ] Verify email subject is `VIGIL - SECURITY EVIDENCE ALERT`, metadata is present, and oversized attachments leave evidence stored while the email target is classified appropriately.
+- [ ] Verify camera permission denial, camera unavailable, storage exhaustion, process interruption, reboot, and network restoration.
+- [ ] Verify Android camera/microphone privacy indicators and foreground notification are visible throughout capture.
+- [ ] Verify no camera capture is initiated while the owner has disabled the feature.
+- [ ] Validate simultaneous front/rear camera support and concurrent capture on representative hardware; this branch currently retains sequential capture and must not claim concurrency.

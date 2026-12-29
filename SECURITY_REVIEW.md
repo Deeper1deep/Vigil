@@ -67,3 +67,13 @@ This document records verified code changes and remaining work. It is not a clai
 - The PR remains open and draft. The feature branch is **0 commits behind and 183 commits ahead of `main`**; it is not merged.
 - The owner has authorized merge into `main` and publication of a release once the project is fully complete and required validation passes. Do not merge or publish before that condition is met.
 - CI labels the release artifact as signed when the configured keystore and store-password secrets are present. The actual release signing configuration must still be verified as part of final release validation.
+
+
+## Dual-camera evidence change (feature branch review)
+
+- The owner-facing camera evidence switch is persisted in app preferences and defaults to disabled. The existing capture service checks it before capture; the existing photo/video/audio sub-switches remain available.
+- Camera evidence videos now use the requested 10-second duration. Front/rear capture remains sequential in this change; no device is assumed to support simultaneous front/rear camera sessions.
+- Telegram media delivery now uses `sendPhoto` for images up to 10 MiB and `sendVideo` for MP4 video up to 50 MiB. Larger photos fall back to `sendDocument`; existing per-destination retry/permanent-failure handling remains in use.
+- Evidence source metadata records the capture step (front/rear + media type) alongside the existing event ID, timestamp, encrypted file, and location metadata. Email subject is set to the requested VIGIL security evidence alert.
+- Android camera/microphone privacy indicators and the foreground-service notification remain system-managed. The app does not attempt to hide either.
+- **Not yet validated:** physical-device concurrent-camera capability, simultaneous capture, Android 14+ background camera start behavior, camera interruption/stop behavior, real Telegram photo/video upload, and real SMTP delivery. Do not treat this branch as production-ready until the release checklist gates pass.
