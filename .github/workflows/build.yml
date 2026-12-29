@@ -26,6 +26,12 @@ jobs:
       - name: Unit tests
         run: gradle :app:testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Release gate script tests
+        run: |
+          bash -n ci/verify-release.sh
+          bash -n ci/test-release-gate.sh
+          bash ci/test-release-gate.sh
+
       - name: Android lint
         run: gradle :app:lintDebug --no-daemon --stacktrace
 
@@ -33,13 +39,21 @@ jobs:
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
       - name: Build release APK
+        if: github.event_name != 'pull_request'
         run: gradle :app:assembleRelease --no-daemon --stacktrace
         env:
           VIGIL_KEYSTORE_B64: ${{ secrets.VIGIL_KEYSTORE_B64 }}
           VIGIL_KEYSTORE_PASSWORD: ${{ secrets.VIGIL_KEYSTORE_PASSWORD }}
           VIGIL_KEY_ALIAS: ${{ secrets.VIGIL_KEY_ALIAS }}
 
+      - name: Verify release signature and approved certificate
+        if: github.event_name != 'pull_request'
+        run: bash ci/verify-release.sh
+        env:
+          VIGIL_RELEASE_CERT_SHA256: ${{ secrets.VIGIL_RELEASE_CERT_SHA256 }}
+
       - name: Upload release APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: vigil-release
