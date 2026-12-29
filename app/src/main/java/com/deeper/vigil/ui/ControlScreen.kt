@@ -61,6 +61,8 @@ private val COMMANDS = listOf(
     Command("/lock", "قفل التليفون بكود جديد"),
     Command("/ring", "رن بأعلى صوت حتى لو صامت"),
     Command("/ring stop", "اقفل الرنة لو شغالة"),
+    Command("/stop", "اقفل الرنة واكتم التنبيهات 30 دقيقة"),
+    Command("/resume", "رجّع التنبيهات"),
     Command("/loc", "آخر موقع معروف، مع عمره"),
     Command("/status", "حالة الحماية والبطارية"),
     Command("/diag", "تشخيص كل الصلاحيات والخدمات"),

@@ -144,21 +144,7 @@ private fun VigilApp() {
                             onQuickAction = { index ->
                                 val settings = VigilSettings(context)
                                 when (index) {
-                                    0 -> {
-                                        val audio = context.getSystemService(AudioManager::class.java)
-                                        audio?.setStreamVolume(
-                                            AudioManager.STREAM_ALARM,
-                                            audio.getStreamMaxVolume(AudioManager.STREAM_ALARM),
-                                            0,
-                                        )
-                                        runCatching {
-                                            RingtoneManager.getRingtone(
-                                                context,
-                                                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
-                                            )?.play()
-                                        }
-                                        AlertDispatcher.dispatch(context, "رنة من Vigil", "التليفون بيرن بأعلى صوت.", "انت")
-                                    }
+                                    0 -> com.deeper.vigil.security.CommandHandler.startRing(context)
                                     1 -> {
                                         settings.lockScreenArmed = true
                                         AdminActions.lockNow(context)
