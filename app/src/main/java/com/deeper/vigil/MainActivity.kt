@@ -251,20 +251,7 @@ private fun VigilApp() {
                             onQuickAction = { index ->
                                 val settings = VigilSettings(context)
                                 when (index) {
-                                    0 -> {
-                                        val rang = com.deeper.vigil.security.CommandHandler
-                                            .ringNow(context)
-                                        AlertDispatcher.dispatch(
-                                            context,
-                                            if (rang) "رنة من Vigil" else "الرنة ماشتغلتش",
-                                            if (rang) {
-                                                "التليفون بيرن بأعلى صوت."
-                                            } else {
-                                                "مقدرناش نشغّل صوت الرنة على التليفون."
-                                            },
-                                            "انت",
-                                        )
-                                    }
+                                    0 -> com.deeper.vigil.security.CommandHandler.startRing(context)
                                     1 -> {
                                         settings.lockScreenArmed = true
                                         AdminActions.lockNow(context)

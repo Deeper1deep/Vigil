@@ -26,6 +26,23 @@ object CommandHandler {
         val argument = parts.getOrNull(1)?.lowercase()
 
         return when (command) {
+            // Silence the noise from anywhere, without opening the app: /stop stops the ring and
+            // mutes every outgoing alert for a while. /resume turns the alerts back on.
+            "stop", "mute" -> {
+                val minutes = argument?.toIntOrNull()?.coerceIn(1, 240) ?: 30
+                settings.mutedUntil = System.currentTimeMillis() + minutes * 60_000L
+                RingState.stop(context)
+                log(context, "كتم التنبيهات", "الرنة اتوقفت والتنبيهات مكتومة $minutes دقيقة", actor)
+                "تمام. الرنة اتوقفت، والتنبيهات مكتومة $minutes دقيقة.\n" +
+                    "الأوامر لسه شغالة زي ما هي. للرجوع: /resume"
+            }
+
+            "resume", "unmute" -> {
+                settings.mutedUntil = 0L
+                log(context, "التنبيهات رجعت", "الكتم اتلغى بأمر منك", actor)
+                "التنبيهات رجعت شغالة."
+            }
+
             "lock" -> {
                 settings.lockScreenArmed = true
                 val locked = AdminActions.lockNow(context)
@@ -188,6 +205,26 @@ object CommandHandler {
                 "أمر مش معروف: /$command"
             }
         }
+    }
+
+    /**
+     * The "رن" button on the home screen goes through the same path as /ring, so the sound can be
+     * stopped from the notification and it never runs past its minute. Tapping it again stops it.
+     */
+    fun startRing(context: Context): Boolean {
+        if (RingState.isRinging()) {
+            RingState.stop(context)
+            log(context, "رنة من Vigil", "الرنة اتوقفت من التطبيق", "انت")
+            return true
+        }
+        val rang = ringNow(context)
+        log(
+            context,
+            "رنة من Vigil",
+            if (rang) "التليفون بيرن بأعلى صوت." else "الرنة ماشتغلتش.",
+            "انت",
+        )
+        return rang
     }
 
     /**

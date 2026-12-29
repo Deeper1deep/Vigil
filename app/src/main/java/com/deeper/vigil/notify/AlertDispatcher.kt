@@ -23,12 +23,31 @@ object AlertDispatcher {
     private val executor = Executors.newSingleThreadExecutor()
 
     fun dispatch(context: Context, title: String, detail: String, actor: String = "التليفون") {
-        val appContext = context.applicationContext
+val appContext = context.applicationContext
+        val now = System.currentTimeMillis()
         val log = EventLog(appContext)
+        val settings = VigilSettings(appContext)
+        // Mute (/stop) and per-alert cooldown: the event is still logged on-device,
+        // it just does not ring the owner again.
+        val muted = settings.mutedUntil > now
+        val cooling = AlertGate.coolingDown(appContext, title, detail, now)
+        if (muted || cooling) {
+            runCatching {
+                log.tryAdd(
+                    LogEntry(
+                        now, title,
+                        if (muted) "$detail (التنبيهات مكتومة)" else "$detail (اتكرر، مابعتش)",
+                        actor,
+                    )
+                )
+            }
+            return
+        }
+        AlertGate.markSent(appContext, title, detail, now)
         // Persist before attempting network delivery. A process death must not lose an alert
         // merely because the asynchronous sender had not started yet.
         runCatching {
-            log.tryAdd(LogEntry(System.currentTimeMillis(), title, detail, actor))
+            log.tryAdd(LogEntry(now, title, detail, actor))
         }
 
         val queued = runCatching {
@@ -44,6 +63,7 @@ object AlertDispatcher {
                         actor,
                     )
                 )
+            }
             }
             false
         }
@@ -219,4 +239,57 @@ object AlertDispatcher {
     }
 
     private const val MAX_FLUSH_BATCH = 3
+}
+
+/**
+ * Remembers what was sent and when, so the same alert cannot be sent twice in a row and a storm of
+ * different alerts cannot hammer the bot either. Kept in preferences so it survives a restart.
+ */
+private object AlertGate {
+
+    private const val COOLDOWN_MS = 5 * 60_000L
+    private const val WINDOW_MS = 10 * 60_000L
+    private const val WINDOW_MAX = 12
+    private const val KEY_SENT = "sent"
+    private const val KEY_TIMES = "times"
+
+    private fun prefs(context: Context) =
+        context.applicationContext.getSharedPreferences("vigil_alert_gate", Context.MODE_PRIVATE)
+
+    private fun key(title: String, detail: String) = "$title|$detail".take(180)
+
+    fun coolingDown(context: Context, title: String, detail: String, now: Long): Boolean {
+        val sent = runCatching {
+            JSONObject(prefs(context).getString(KEY_SENT, "{}").orEmpty())
+        }.getOrDefault(JSONObject())
+        val last = sent.optLong(key(title, detail), 0L)
+        if (last > 0 && now - last < COOLDOWN_MS) return true
+
+        val times = recentTimes(context, now)
+        return times.size >= WINDOW_MAX
+    }
+
+    fun markSent(context: Context, title: String, detail: String, now: Long) {
+        val store = prefs(context)
+        val sent = runCatching { JSONObject(store.getString(KEY_SENT, "{}").orEmpty()) }
+            .getOrDefault(JSONObject())
+            .put(key(title, detail), now)
+        val times = org.json.JSONArray()
+        recentTimes(context, now).forEach { times.put(it) }
+        times.put(now)
+        store.edit().putString(KEY_SENT, sent.toString()).putString(KEY_TIMES, times.toString()).apply()
+    }
+
+    /** Send times inside the last ten minutes, pruned as a side effect of reading them. */
+    private fun recentTimes(context: Context, now: Long): List<Long> {
+        val array = runCatching {
+            org.json.JSONArray(prefs(context).getString(KEY_TIMES, "[]").orEmpty())
+        }.getOrDefault(org.json.JSONArray())
+        val out = mutableListOf<Long>()
+        for (i in 0 until array.length()) {
+            val at = array.optLong(i, 0L)
+            if (at > 0 && now - at < WINDOW_MS) out += at
+        }
+        return out
+    }
 }

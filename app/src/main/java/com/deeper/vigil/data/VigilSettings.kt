@@ -200,6 +200,14 @@ class VigilSettings(context: Context) {
             }.getOrDefault("غير متاح")
         }
 
+    /**
+     * While this is in the future, alerts stay on the phone and are not sent out. /stop sets it,
+     * /resume clears it. Commands from the bot keep working either way.
+     */
+    var mutedUntil: Long
+        get() = prefs.getLong(KEY_MUTED_UNTIL, 0L)
+        set(value) = prefs.edit().putLong(KEY_MUTED_UNTIL, value).apply()
+
     /** The owner's private chat with the bot. Commands from any other chat are refused. */
     var ownerChatId: String
         get() = prefs.getString(KEY_TG_CHAT, "").orEmpty()
@@ -236,5 +244,6 @@ class VigilSettings(context: Context) {
         const val KEY_HIDE_LAUNCHER = "hide_launcher"
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"
+        const val KEY_MUTED_UNTIL = "muted_until"
     }
 }
