@@ -129,7 +129,7 @@ class CaptureService : Service() {
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
             val foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-                if (includeMicrophone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+                (if (includeMicrophone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
             startForeground(NOTIFICATION_ID, notification, foregroundType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
