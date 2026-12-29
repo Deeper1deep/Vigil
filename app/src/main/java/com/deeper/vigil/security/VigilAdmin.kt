@@ -28,7 +28,7 @@ class VigilAdmin : DeviceAdminReceiver() {
                 actor = "شاشة قفل Android",
             )
         )
-        if (count == IntruderAttemptTracker.DEFAULT_THRESHOLD) {
+        if (count >= IntruderAttemptTracker.DEFAULT_THRESHOLD) {
             AlertDispatcher.dispatch(
                 context = context,
                 title = "محاولات متكررة لفتح قفل Android",
@@ -40,6 +40,9 @@ class VigilAdmin : DeviceAdminReceiver() {
     }
 
     override fun onPasswordSucceeded(context: Context, intent: Intent) {
+        if (com.deeper.vigil.data.VigilSettings(context).pendingCapture) {
+            CaptureService.start(context, force = true)
+        }
         val event = tracker(context).recordSuccessfulUnlock() ?: return
         AlertDispatcher.dispatch(
             context = context,

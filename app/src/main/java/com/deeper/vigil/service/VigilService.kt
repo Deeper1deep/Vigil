@@ -201,6 +201,12 @@ class VigilService : Service() {
         ticker = Thread({
             while (tickerRunning && !Thread.currentThread().isInterrupted) {
                 runCatching { AlertDispatcher.flushQueue(applicationContext) }
+                runCatching {
+                    val keyguard = getSystemService(android.app.KeyguardManager::class.java)
+                    if (VigilSettings(applicationContext).pendingCapture && keyguard?.isKeyguardLocked != true) {
+                        com.deeper.vigil.capture.CaptureService.start(applicationContext, force = true)
+                    }
+                }
                 // Evidence selected by the owner stays private and queued until Telegram is
                 // reachable; retry it alongside ordinary alerts after connectivity returns.
                 runCatching {

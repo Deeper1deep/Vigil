@@ -93,7 +93,7 @@ class CaptureService : Service() {
         if (!CapturePolicy.shouldRun(now, settings.lastCaptureAt, force)) return
         val plan = CapturePolicy.plan(settings.capturePhotos, settings.captureVideos, settings.captureAudio)
         if (plan.isEmpty()) return
-        settings.lastCaptureAt = now
+        if (!force) settings.lastCaptureAt = now
         val eventId = "capture-$now"
         val store = EvidenceStore(this)
         var saved = 0
@@ -116,7 +116,12 @@ class CaptureService : Service() {
             }
         }
         if (saved > 0) {
+            settings.pendingCapture = false
             runCatching { EvidenceDelivery.deliverPending(applicationContext) }
+        } else if (!force) {
+            // Locked keyguard / background restrictions can block every step; retry on unlock.
+            settings.pendingCapture = true
+            settings.lastCaptureAt = 0L
         }
     }
 
@@ -345,6 +350,7 @@ class CaptureService : Service() {
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (error: Exception) {
+                com.deeper.vigil.data.VigilSettings(context).pendingCapture = true
                 postTapToStart(context)
             }
         }
