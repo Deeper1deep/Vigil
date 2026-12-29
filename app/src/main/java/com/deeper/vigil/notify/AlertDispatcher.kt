@@ -145,7 +145,7 @@ object AlertDispatcher {
                 everyTargetDelivered = false
             } else {
                 try {
-                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, item.title, item.detail)
+                    EmailSender.send(smtpUser, smtpPassword, emailRecipients, item.title, item.detail, item.at)
                 } catch (error: Exception) {
                     everyTargetDelivered = false
                     if (error is EmailPermanentFailureException) {

@@ -41,17 +41,25 @@ object EmailSender {
     const val MAX_ATTACHMENT_BYTES = 17L * 1024L * 1024L
     private val MIME_TYPE_PATTERN = Regex("^[A-Za-z0-9][A-Za-z0-9._+-]*/[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
-    fun send(from: String, appPassword: String, recipients: List<String>, subject: String, body: String) {
-        sendInternal(from, appPassword, recipients, subject, body, null)
+    fun send(
+        from: String,
+        appPassword: String,
+        recipients: List<String>,
+        title: String,
+        detail: String,
+        atMillis: Long = System.currentTimeMillis(),
+    ) {
+        sendInternal(from, appPassword, recipients, title, detail, atMillis, null)
     }
 
     fun sendWithAttachment(
         from: String,
         appPassword: String,
         recipients: List<String>,
-        subject: String,
-        body: String,
+        title: String,
+        detail: String,
         attachment: EmailAttachment,
+        atMillis: Long = System.currentTimeMillis(),
     ) {
         require(attachment.file.isFile) { "Attachment file does not exist" }
         if (attachment.file.length() > MAX_ATTACHMENT_BYTES) {
@@ -61,15 +69,16 @@ object EmailSender {
         }
         require(attachment.file.length() > 0L) { "Attachment file is empty" }
         require(attachment.mimeType.matches(MIME_TYPE_PATTERN)) { "Attachment MIME type is invalid" }
-        sendInternal(from, appPassword, recipients, subject, body, attachment)
+        sendInternal(from, appPassword, recipients, title, detail, atMillis, attachment)
     }
 
     private fun sendInternal(
         from: String,
         appPassword: String,
         recipients: List<String>,
-        subject: String,
-        body: String,
+        title: String,
+        detail: String,
+        atMillis: Long,
         attachment: EmailAttachment?,
     ) {
         val safeFrom = validateAddress(from, "sender")
@@ -77,7 +86,7 @@ object EmailSender {
         require(normalizedPassword.isNotEmpty()) { "Gmail app password is not configured" }
         require(recipients.isNotEmpty()) { "At least one email recipient is required" }
         val safeRecipients = recipients.map { validateAddress(it, "recipient") }.distinct()
-        val safeSubject = headerSafe(subject)
+        val safeSubject = headerSafe(EmailTemplate.subject(title))
         val rawSocket = Socket()
         try {
             rawSocket.connect(InetSocketAddress(HOST, PORT), 15_000)
@@ -139,27 +148,48 @@ object EmailSender {
                 command("DATA")
                 expect("354")
 
-                if (attachment == null) {
-                    writer.write(buildString {
-                        append("From: Vigil <$safeFrom>\r\n")
-                        append("To: ").append(safeRecipients.joinToString(", ")).append("\r\n")
-                        append("Subject: ").append(encodeSubject(safeSubject)).append("\r\n")
-                        append("MIME-Version: 1.0\r\n")
-                        append("Content-Type: text/plain; charset=UTF-8\r\n")
-                        append("Content-Transfer-Encoding: base64\r\n\r\n")
-                    })
-                    writeBase64(body.toByteArray(Charsets.UTF_8), writer)
-                } else {
-                    val boundary = "Vigil_${UUID.randomUUID().toString().replace("-", "")}"
-                    writer.write("From: Vigil <$safeFrom>\r\n")
-                    writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
-                    writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
-                    writer.write("MIME-Version: 1.0\r\n")
-                    writer.write("Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n\r\n")
-                    writer.write("--$boundary\r\n")
+                val device = android.os.Build.MODEL ?: "جهازك"
+                val plain = EmailTemplate.plainText(title, detail, atMillis, device)
+                val html = EmailTemplate.html(title, detail, atMillis, device)
+                val relatedBoundary = "VigilRel_${UUID.randomUUID().toString().replace("-", "")}"
+                val altBoundary = "VigilAlt_${UUID.randomUUID().toString().replace("-", "")}"
+
+                fun writeRelatedPart() {
+                    writer.write("Content-Type: multipart/related; boundary=\"$relatedBoundary\"\r\n\r\n")
+                    writer.write("--$relatedBoundary\r\n")
+                    writer.write("Content-Type: multipart/alternative; boundary=\"$altBoundary\"\r\n\r\n")
+                    writer.write("--$altBoundary\r\n")
                     writer.write("Content-Type: text/plain; charset=UTF-8\r\n")
                     writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
-                    writeBase64(body.toByteArray(Charsets.UTF_8), writer)
+                    writeBase64(plain.toByteArray(Charsets.UTF_8), writer)
+                    writer.write("\r\n--$altBoundary\r\n")
+                    writer.write("Content-Type: text/html; charset=UTF-8\r\n")
+                    writer.write("Content-Transfer-Encoding: base64\r\n\r\n")
+                    writeBase64(html.toByteArray(Charsets.UTF_8), writer)
+                    writer.write("\r\n--$altBoundary--\r\n")
+                    writer.write("--$relatedBoundary\r\n")
+                    writer.write("Content-Type: image/png; name=\"vigil-logo.png\"\r\n")
+                    writer.write("Content-Transfer-Encoding: base64\r\n")
+                    writer.write("Content-ID: <${EmailTemplate.LOGO_CID}>\r\n")
+                    writer.write("Content-Disposition: inline; filename=\"vigil-logo.png\"\r\n\r\n")
+                    EmailTemplate.LOGO_PNG_BASE64.chunked(76).forEach { line ->
+                        writer.write(line)
+                        writer.write("\r\n")
+                    }
+                    writer.write("--$relatedBoundary--\r\n")
+                }
+
+                writer.write("From: Vigil <$safeFrom>\r\n")
+                writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
+                writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
+                writer.write("MIME-Version: 1.0\r\n")
+                if (attachment == null) {
+                    writeRelatedPart()
+                } else {
+                    val boundary = "Vigil_${UUID.randomUUID().toString().replace("-", "")}"
+                    writer.write("Content-Type: multipart/mixed; boundary=\"$boundary\"\r\n\r\n")
+                    writer.write("--$boundary\r\n")
+                    writeRelatedPart()
                     writer.write("\r\n--$boundary\r\n")
                     writer.write("Content-Type: ${attachment.mimeType}; name=\"${safeFileName(attachment.fileName)}\"\r\n")
                     writer.write("Content-Disposition: attachment; filename=\"${safeFileName(attachment.fileName)}\"\r\n")

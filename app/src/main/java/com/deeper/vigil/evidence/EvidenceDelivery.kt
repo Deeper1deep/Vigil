@@ -100,13 +100,14 @@ object EvidenceDelivery {
                             from = settings.smtpUser,
                             appPassword = settings.smtpPassword,
                             recipients = emailRecipients,
-                            subject = "Vigil evidence — ${record.eventId}",
-                            body = "Vigil evidence file\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}\nLast known location: ${record.location.ifBlank { "Unavailable" }}",
+                            title = "ملف دليل جديد",
+                            detail = "اتحفظ ملف دليل على التليفون واترفق مع الرسالة دي.\nالحدث: ${record.eventId}\nالنوع: ${record.mediaType.mimeType}\nآخر موقع معروف: ${record.location.ifBlank { "مش متاح" }}",
                             attachment = EmailAttachment(
                                 file = file,
                                 mimeType = record.mediaType.mimeType,
                                 fileName = "${record.id}.${record.mediaType.extension}",
                             ),
+                            atMillis = record.createdAt,
                         )
                         store.markTargetDelivered(record.id, emailTarget)
                     } catch (error: EmailPermanentFailureException) {
