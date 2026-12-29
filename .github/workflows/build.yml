@@ -59,6 +59,8 @@ jobs:
           disable-spellchecker: true
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -wipe-data
           script: |
+            set -e
+            mkdir -p app/build/diagnostics
             adb wait-for-device
             # adb availability can precede Android framework/package-manager readiness.
             boot_ready=0
@@ -72,18 +74,43 @@ jobs:
             done
             if [ "$boot_ready" != "1" ]; then
               echo "Android framework/package manager did not become ready within 240 seconds."
-              adb shell getprop sys.boot_completed || true
-              adb shell service list || true
+              {
+                echo "=== BOOT PROPERTY ==="
+                adb shell getprop sys.boot_completed
+                echo "=== PACKAGE SERVICE ==="
+                adb shell service check package
+                echo "=== SERVICES ==="
+                adb shell service list
+                echo "=== DEVICES ==="
+                adb devices -l
+              } > app/build/diagnostics/emulator-boot-failure.txt 2>&1 || true
+              adb logcat -b all -d -v threadtime > app/build/diagnostics/boot-failure-logcat.txt 2>&1 || true
               exit 1
             fi
             adb shell settings put global package_verifier_enable 0
             adb shell settings put global verifier_verify_adb_installs 0
-            gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace
+            # Do not let Gradle's non-zero exit prevent diagnostics collection.
+            set +e
+            gradle :app:connectedDebugAndroidTest --no-daemon --stacktrace --info > app/build/diagnostics/instrumentation-gradle.log 2>&1
             test_status=$?
-            mkdir -p app/build/diagnostics
-            adb logcat -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true
+            set -e
+            cat app/build/diagnostics/instrumentation-gradle.log
+            {
+              echo "=== ADB DEVICES ==="
+              adb devices -l
+              echo "=== BOOT STATUS ==="
+              adb shell getprop sys.boot_completed
+              echo "=== PACKAGE SERVICE ==="
+              adb shell service check package
+              echo "=== SYSTEM SERVICES ==="
+              adb shell service list
+              echo "=== PACKAGE STATE ==="
+              adb shell dumpsys package com.deeper.vigil
+            } > app/build/diagnostics/emulator-state.txt 2>&1 || true
+            adb logcat -b all -d -v threadtime > app/build/diagnostics/instrumentation-logcat.txt 2>&1 || true
             adb shell dumpsys activity exit-info com.deeper.vigil > app/build/diagnostics/process-exit-info.txt 2>&1 || true
             adb shell dumpsys dropbox --print > app/build/diagnostics/dropbox.txt 2>&1 || true
+            echo "connectedDebugAndroidTest_exit_code=$test_status" > app/build/diagnostics/test-status.txt
             exit "$test_status"
 
       - name: Upload Android instrumentation diagnostics
