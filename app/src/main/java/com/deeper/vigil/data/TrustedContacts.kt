@@ -28,7 +28,13 @@ class TrustedContacts(context: Context) {
         get() = prefs.getString(KEY_OWNER, "").orEmpty().takeIf { it.isBlank() || TELEGRAM_TARGET_PATTERN.matches(it) }.orEmpty()
         set(value) {
             val clean = value.trim()
-            prefs.edit().putString(KEY_OWNER, if (clean.isBlank() || TELEGRAM_TARGET_PATTERN.matches(clean)) clean else "").apply()
+            val normalized = if (clean.isBlank() || TELEGRAM_TARGET_PATTERN.matches(clean)) clean else ""
+            val saved = synchronized(LOCK) {
+                prefs.edit().putString(KEY_OWNER, normalized).commit()
+            }
+            if (!saved) {
+                throw IllegalStateException("Unable to persist owner Telegram ID")
+            }
         }
 
     fun list(): List<TrustedContact> = synchronized(LOCK) {

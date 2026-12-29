@@ -130,4 +130,57 @@ class EvidenceStoreIndexTest {
             preservedFile.delete()
         }
     }
+
+    @Test
+    fun tamperedEvidencePublishesNoDeliveryOrStagingFile() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val preferences = context.getSharedPreferences("vigil_evidence_index", 0)
+        val previousValue = preferences.getString("records", null)
+        val id = UUID.randomUUID().toString()
+        val eventId = "tamper-event"
+        val mediaType = EvidenceMediaType.IMAGE_JPEG
+        val plaintext = ByteArray(64 * 1024) { (it % 241).toByte() }
+        val directory = File(context.noBackupFilesDir, "vigil_evidence").apply { mkdirs() }
+        val encryptedFile = File(directory, "$id.jpg.enc")
+        val crypto = EvidenceCrypto(AndroidEvidenceKeyProvider)
+        val aad = "$id|$eventId|${mediaType.name}".toByteArray(Charsets.UTF_8)
+        encryptedFile.outputStream().buffered().use { output ->
+            crypto.encrypt(java.io.ByteArrayInputStream(plaintext), output, 1024 * 1024, aad)
+        }
+        // Corrupt the GCM tag at the end of the encrypted file.
+        val bytes = encryptedFile.readBytes()
+        bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        encryptedFile.writeBytes(bytes)
+        val recordJson = org.json.JSONArray().put(
+            org.json.JSONObject()
+                .put("id", id)
+                .put("eventId", eventId)
+                .put("createdAt", 1_700_000_000_000L)
+                .put("mediaType", mediaType.name)
+                .put("fileName", "$id.jpg.enc")
+                .put("sizeBytes", plaintext.size.toLong())
+                .put("source", "test")
+                .put("state", EvidenceDeliveryState.PENDING.name)
+                .put("attempts", 0)
+                .put("lastError", "")
+        ).toString()
+        val cacheBefore = context.cacheDir.listFiles().orEmpty().map { it.name }.toSet()
+        try {
+            assertTrue(preferences.edit().putString("records", recordJson).commit())
+            val store = EvidenceStore(context)
+            val record = store.list().single()
+            assertThrows(IOException::class.java) { store.fileFor(record) }
+            val leaked = context.cacheDir.listFiles().orEmpty()
+                .filter { it.name !in cacheBefore }
+                .filter { it.name.startsWith("vigil-delivery-") || it.name.startsWith(".vigil-decrypt-") }
+            assertTrue("Unauthenticated plaintext must not be published: $leaked", leaked.isEmpty())
+        } finally {
+            encryptedFile.delete()
+            if (previousValue == null) {
+                preferences.edit().remove("records").commit()
+            } else {
+                preferences.edit().putString("records", previousValue).commit()
+            }
+        }
+    }
 }

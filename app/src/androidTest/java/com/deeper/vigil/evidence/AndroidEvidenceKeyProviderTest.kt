@@ -51,4 +51,24 @@ class AndroidEvidenceKeyProviderTest {
             // GCM authentication must reject modified ciphertext.
         }
     }
+
+    @Test
+    fun rejectsTamperedTagForLargePlaintext() {
+        // Larger than the crypto buffer: decrypt may emit plaintext via
+        // cipher.update() before doFinal() verifies the GCM tag, so callers
+        // must never publish output before decrypt() returns successfully.
+        val crypto = EvidenceCrypto(AndroidEvidenceKeyProvider)
+        val original = ByteArray(64 * 1024) { (it % 251).toByte() }
+        val encrypted = ByteArrayOutputStream()
+        crypto.encrypt(ByteArrayInputStream(original), encrypted, 1024 * 1024)
+        val altered = encrypted.toByteArray().also { bytes ->
+            bytes[bytes.lastIndex] = (bytes.last().toInt() xor 1).toByte()
+        }
+        try {
+            crypto.decrypt(ByteArrayInputStream(altered), ByteArrayOutputStream(), 1024 * 1024)
+            throw AssertionError("Tampered GCM tag was accepted for large plaintext")
+        } catch (_: java.io.IOException) {
+            // Expected: authentication failure must surface as IOException.
+        }
+    }
 }

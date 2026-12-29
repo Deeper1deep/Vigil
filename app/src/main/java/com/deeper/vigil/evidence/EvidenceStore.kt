@@ -31,7 +31,7 @@ internal fun cleanupStaleDeliveryFiles(
                 nowMillis - modifiedAt >= maxAgeMillis
             if (
                 file.isFile &&
-                file.name.startsWith("vigil-delivery-") &&
+                (file.name.startsWith("vigil-delivery-") || file.name.startsWith(".vigil-decrypt-")) &&
                 file.canonicalFile.parentFile == canonicalCache &&
                 isExpired
             ) {
@@ -195,19 +195,31 @@ class EvidenceStore(context: Context) {
             throw IOException("Encrypted evidence file is missing or exceeds its size limit")
         }
 
-        val temporary = File(appContext.cacheDir, "vigil-delivery-${UUID.randomUUID()}.${encryptedRecord.mediaType.extension}")
+        // Decrypt into a staging file first: GCM may emit plaintext before
+        // doFinal() verifies the tag, so unauthenticated bytes must never
+        // appear under a delivery file name.
+        val staging = File.createTempFile(".vigil-decrypt-", ".tmp", appContext.cacheDir)
+        val deliveryFile = File(appContext.cacheDir, "vigil-delivery-${UUID.randomUUID()}.${encryptedRecord.mediaType.extension}")
         try {
-            FileInputStream(encryptedFile).buffered().use { input ->
-                temporary.outputStream().buffered().use { output ->
-                    val decryptedSize = crypto.decrypt(input, output, MAX_FILE_BYTES, evidenceAad(encryptedRecord.id, encryptedRecord.eventId, encryptedRecord.mediaType))
-                    if (decryptedSize != encryptedRecord.sizeBytes) {
-                        throw IOException("Evidence size does not match its authenticated metadata")
-                    }
+            val decryptedSize = FileInputStream(encryptedFile).buffered().use { input ->
+                staging.outputStream().buffered().use { output ->
+                    crypto.decrypt(input, output, MAX_FILE_BYTES, evidenceAad(encryptedRecord.id, encryptedRecord.eventId, encryptedRecord.mediaType))
                 }
             }
-            return temporary
+            if (decryptedSize != encryptedRecord.sizeBytes) {
+                throw IOException("Evidence size does not match its authenticated metadata")
+            }
+            if (!staging.renameTo(deliveryFile)) {
+                throw IOException("Unable to publish authenticated evidence file")
+            }
+            return deliveryFile
         } catch (error: Exception) {
-            temporary.delete()
+            if (staging.exists() && !staging.delete()) {
+                error.addSuppressed(IOException("Unable to remove incomplete evidence staging file"))
+            }
+            if (deliveryFile.exists() && !deliveryFile.delete()) {
+                error.addSuppressed(IOException("Unable to remove unpublished delivery file"))
+            }
             if (error is IOException) throw error
             throw IOException("Unable to decrypt evidence file", error)
         }
