@@ -223,17 +223,15 @@ private fun VigilApp() {
     LaunchedEffect(Unit) {
         com.deeper.vigil.evidence.EvidenceDeliveryScheduler.ensureScheduled(context)
         if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
-        // A camera/microphone foreground service can only be created while the owner is
-        // visibly in the app. Opening Vigil (after the lock code) is that moment: arm the
-        // capture service so the next failed-unlock trigger only has to reach it, and run
-        // any steps left pending while it was unarmed (for example after a reboot).
+        // Experimental event-driven mode: do not keep a camera/microphone foreground
+        // service armed while the owner is using the phone. DeviceAdminReceiver starts
+        // capture only after Android reports the configured failed-unlock threshold.
+        // Android may reject camera/microphone access from this background callback; in
+        // that case CaptureService persists the pending evidence and posts its explicit
+        // tap-to-capture notification. Never suppress Android's camera privacy indicator.
         val captureSettings = VigilSettings(context)
-        if (captureSettings.dualCameraEvidenceEnabled) {
-            if (captureSettings.pendingCapture) {
-                com.deeper.vigil.capture.CaptureService.start(context, force = true)
-            } else {
-                com.deeper.vigil.capture.CaptureService.arm(context)
-            }
+        if (captureSettings.dualCameraEvidenceEnabled && captureSettings.pendingCapture) {
+            com.deeper.vigil.capture.CaptureService.start(context, force = true)
         }
     }
 
