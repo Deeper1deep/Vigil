@@ -40,7 +40,8 @@ import java.util.concurrent.TimeUnit
  * Owner-enabled intruder capture: front+back photo, front+back 10s video, 10s audio,
  * sequentially. Each file is encrypted into EvidenceStore and queued for Telegram/email.
  * Runs as a visible foreground service (camera|microphone) as Android requires; if the
- * system refuses a background start, a tap-to-start notification is posted instead.
+ * refuses a locked-screen background start, requested steps are queued for automatic retry
+ * after the device-admin successful-unlock callback.
  */
 class CaptureService : Service() {
 
@@ -89,11 +90,10 @@ class CaptureService : Service() {
         try {
             startForegroundWithType(microphoneNeeded)
         } catch (error: Exception) {
-            // Android may reject camera/microphone foreground-service promotion when
-            // the start is not eligible under while-in-use restrictions. Do not crash:
-            // ask the owner to initiate capture from the visible notification instead.
-            log("تعذر بدء التصوير من الخلفية", error.message ?: "Android رفض تشغيل خدمة الكاميرا")
-            postTapToStart(this)
+            // Android may reject foreground-service promotion while the keyguard is active.
+            // Persist the full plan; VigilAdmin retries it automatically after successful unlock.
+            log("التسجيل مؤجل لما الجهاز يتفتح", error.message ?: "Android رفض تشغيل خدمة الكاميرا أثناء القفل")
+            queuePendingCapture(settings, requestedPlan)
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -412,12 +412,13 @@ class CaptureService : Service() {
         private const val EXTRA_FORCE = "force"
         private const val EXTRA_STEPS = "steps"
 
-        /** Best-effort start; if Android blocks the background start, post a tap-to-start alert. */
+        /** Queue capture for the automatic retry from VigilAdmin after unlock. */
         fun start(context: Context, force: Boolean = false) {
+            val settings = com.deeper.vigil.data.VigilSettings(context)
             val intent = Intent(context, CaptureService::class.java)
                 .putExtra(EXTRA_FORCE, force)
             if (force) {
-                val steps = com.deeper.vigil.data.VigilSettings(context).pendingCaptureSteps
+                val steps = settings.pendingCaptureSteps
                 if (steps.isNotEmpty()) {
                     intent.putStringArrayListExtra(EXTRA_STEPS, ArrayList(steps))
                 }
@@ -425,29 +426,22 @@ class CaptureService : Service() {
             try {
                 ContextCompat.startForegroundService(context, intent)
             } catch (error: Exception) {
-                com.deeper.vigil.data.VigilSettings(context).pendingCapture = true
-                postTapToStart(context)
+                val plan = CapturePolicy.plan(
+                    settings.capturePhotos,
+                    settings.captureVideos,
+                    settings.captureAudio,
+                )
+                queuePendingCapture(settings, plan)
             }
         }
 
-        private fun postTapToStart(context: Context) {
-            val manager = context.getSystemService(NotificationManager::class.java)
-            manager.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "حماية Vigil", NotificationManager.IMPORTANCE_HIGH)
-            )
-            val pending = PendingIntent.getService(
-                context, 1,
-                Intent(context, CaptureService::class.java).putExtra(EXTRA_FORCE, true),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            val notification = Notification.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_lock_lock)
-                .setContentTitle("محاولات فتح فاشلة")
-                .setContentText("دوس عشان Vigil يسجل أدلة التصوير")
-                .setContentIntent(pending)
-                .setAutoCancel(true)
-                .build()
-            runCatching { manager.notify(NOTIFICATION_ID + 1, notification) }
+        private fun queuePendingCapture(
+            settings: VigilSettings,
+            plan: List<CapturePolicy.Step>,
+        ) {
+            if (plan.isEmpty()) return
+            settings.pendingCaptureSteps = plan.map { it.name }.toSet()
+            settings.pendingCapture = true
         }
     }
 }
