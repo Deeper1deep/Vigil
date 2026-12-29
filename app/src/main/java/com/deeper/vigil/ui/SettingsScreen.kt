@@ -74,6 +74,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     val smsSecureReady = settings.secureStorageAvailable && smsSecret.isNotBlank() && smsSecret != "غير متاح"
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
     var mode by remember { mutableStateOf(settings.serviceMode) }
+    var dualEvidenceEnabled by remember { mutableStateOf(settings.dualCameraEvidenceEnabled) }
 
     Column(
         Modifier
@@ -398,14 +399,19 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
-                SectionTitle("التصوير والتسجيل")
+                SectionTitle("DUAL CAMERA EVIDENCE", if (dualEvidenceEnabled) "مفعّل" else "متوقف")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "بعد محاولتين فتح فاشلين: صورة أمامية وخلفية، فيديو أمامي وخلفي 15 ثانية، وصوت 10 ثواني. " +
+                    "بعد محاولتين فتح فاشلين: صورة أمامية وخلفية، فيديو أمامي وخلفي 10 ثواني، وصوت 10 ثواني. " +
                         "الملفات بتتشفر وتتبعت تيليجرام وإيميل. محتاج صلاحية كاميرا ومايك، وأندرويد ممكن يمنع البدء من الخلفية وساعتها هيظهر إشعار تبدأ منه بلمسة.",
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (dualEvidenceEnabled) "إيقاف Dual Camera Evidence" else "تفعيل Dual Camera Evidence") {
+                    dualEvidenceEnabled = !dualEvidenceEnabled
+                    settings.dualCameraEvidenceEnabled = dualEvidenceEnabled
+                }
                 Spacer(Modifier.height(8.dp))
                 var capPhotos by remember { mutableStateOf(settings.capturePhotos) }
                 var capVideos by remember { mutableStateOf(settings.captureVideos) }
