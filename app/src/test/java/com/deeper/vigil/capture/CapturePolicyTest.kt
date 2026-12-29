@@ -15,7 +15,7 @@ class CapturePolicyTest {
             ),
             CapturePolicy.plan(photos = true, videos = true, audio = true),
         )
-        assertEquals(15, CapturePolicy.VIDEO_SECONDS)
+        assertEquals(10, CapturePolicy.VIDEO_SECONDS)
         assertEquals(10, CapturePolicy.AUDIO_SECONDS)
     }
 

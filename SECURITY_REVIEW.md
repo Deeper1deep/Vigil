@@ -26,7 +26,7 @@ This document records verified code changes and remaining work. It is not a clai
 
 ## Remaining risks and platform limits
 
-- **Automatic lock-screen media capture is not implemented.** Android does not grant a normal app a camera/microphone start permission from a DeviceAdmin password-failure callback. Evidence selection is owner initiated. Any future camera/microphone capture must be explicitly started by the owner with runtime permissions and a compliant foreground-service notification.
+- **Lock-screen-triggered evidence capture is opt-in and platform-constrained.** The owner must enable DUAL CAMERA EVIDENCE in Vigil settings (disabled by default) and grant Android camera/microphone permissions. After the configured failed-PIN/password/pattern threshold, the DeviceAdmin callback requests a visible camera/microphone foreground service; Android may reject a background camera start, in which case capture cannot proceed until the owner starts it from the notification. The app does not bypass runtime permissions, privacy indicators, or foreground-service notification requirements. Biometric failures are not exposed by this DeviceAdmin callback. Front/rear capture is sequential, not simultaneous.
 - New evidence imports are encrypted at rest with streaming AES-256-GCM. The non-exportable key is held in Android Keystore; each file has a random IV and authenticated version header, and associated data binds the ciphertext to its evidence ID, event ID, and media type.
 - Legacy plaintext evidence from earlier versions is migrated lazily on first delivery access. If Keystore access or migration fails, delivery fails closed and the original file is preserved; until a successful migration, that legacy file remains plaintext in app-private, no-backup storage.
 - Delivery decrypts to a short-lived app-private cache file and deletes it in a `finally` block after the upload attempt. A process crash during delivery can leave that temporary plaintext file; the next serialized delivery pass removes only `vigil-delivery-` files directly inside the app cache that are at least 60 minutes old. Fresh files, unrelated cache files, future-dated files, and paths resolving outside the cache directory are left untouched. Process-death behavior still needs device validation.
@@ -67,3 +67,13 @@ This document records verified code changes and remaining work. It is not a clai
 - The PR remains open and draft. The feature branch is **0 commits behind and 183 commits ahead of `main`**; it is not merged.
 - The owner has authorized merge into `main` and publication of a release once the project is fully complete and required validation passes. Do not merge or publish before that condition is met.
 - CI labels the release artifact as signed when the configured keystore and store-password secrets are present. The actual release signing configuration must still be verified as part of final release validation.
+
+
+## Dual-camera evidence change (feature branch review)
+
+- The owner-facing camera evidence switch is persisted in app preferences and defaults to disabled. The existing capture service checks it before capture; the existing photo/video/audio sub-switches remain available.
+- Camera evidence videos now use the requested 10-second duration. Front/rear capture remains sequential in this change; no device is assumed to support simultaneous front/rear camera sessions.
+- Telegram media delivery now uses `sendPhoto` for images up to 10 MiB and `sendVideo` for MP4 video up to 50 MiB. Larger photos fall back to `sendDocument`; existing per-destination retry/permanent-failure handling remains in use.
+- Evidence source metadata records the capture step (front/rear + media type) alongside the existing event ID, timestamp, encrypted file, and location metadata. Email subject is set to the requested VIGIL security evidence alert.
+- Android camera/microphone privacy indicators and the foreground-service notification remain system-managed. The app does not attempt to hide either.
+- **Not yet validated:** physical-device concurrent-camera capability, simultaneous capture, Android 14+ background camera start behavior, camera interruption/stop behavior, real Telegram photo/video upload, and real SMTP delivery. Do not treat this branch as production-ready until the release checklist gates pass.

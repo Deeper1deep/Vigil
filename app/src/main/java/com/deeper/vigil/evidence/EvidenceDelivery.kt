@@ -25,6 +25,30 @@ internal class TelegramPermanentFailureException(message: String) : IOException(
 internal fun isPermanentTelegramResponse(code: Int): Boolean =
     code in 400..499 && code !in setOf(408, 409, 425, 429)
 
+internal data class TelegramUploadRoute(val method: String, val fieldName: String)
+
+private const val MAX_TELEGRAM_PHOTO_BYTES = 10L * 1024L * 1024L
+private const val MAX_TELEGRAM_VIDEO_BYTES = 50L * 1024L * 1024L
+
+internal fun telegramUploadRoute(
+    mediaType: EvidenceMediaType,
+    sizeBytes: Long,
+): TelegramUploadRoute {
+    require(sizeBytes >= 0L) { "Evidence size cannot be negative" }
+    return when (mediaType) {
+        EvidenceMediaType.IMAGE_JPEG, EvidenceMediaType.IMAGE_PNG, EvidenceMediaType.IMAGE_WEBP ->
+            if (sizeBytes <= MAX_TELEGRAM_PHOTO_BYTES) TelegramUploadRoute("sendPhoto", "photo")
+            else TelegramUploadRoute("sendDocument", "document")
+        EvidenceMediaType.VIDEO_MP4 -> {
+            if (sizeBytes > MAX_TELEGRAM_VIDEO_BYTES) {
+                throw TelegramPermanentFailureException("Telegram video exceeds the 50 MiB upload limit")
+            }
+            TelegramUploadRoute("sendVideo", "video")
+        }
+        else -> TelegramUploadRoute("sendDocument", "document")
+    }
+}
+
 object EvidenceDelivery {
 
     @Synchronized
@@ -83,7 +107,7 @@ object EvidenceDelivery {
             try {
                 if (telegramTarget != null && telegramTarget !in record.deliveredTargets && telegramTarget !in record.permanentlyFailedTargets) {
                     try {
-                        sendDocument(token, chatId, file, record)
+                        sendMedia(token, chatId, file, record)
                         store.markTargetDelivered(record.id, telegramTarget)
                     } catch (error: TelegramPermanentFailureException) {
                         lastError = error.message ?: "Telegram permanently rejected this evidence"
@@ -100,8 +124,8 @@ object EvidenceDelivery {
                             from = settings.smtpUser,
                             appPassword = settings.smtpPassword,
                             recipients = emailRecipients,
-                            title = "ملف دليل جديد",
-                            detail = "اتحفظ ملف دليل على التليفون واترفق مع الرسالة دي.\nالحدث: ${record.eventId}\nالنوع: ${record.mediaType.mimeType}\nآخر موقع معروف: ${record.location.ifBlank { "مش متاح" }}",
+                            title = "VIGIL - SECURITY EVIDENCE ALERT",
+                            detail = "Security evidence event: ${record.eventId}\nCaptured: ${record.createdAt}\nCamera/media source: ${record.source}\nMedia type: ${record.mediaType.mimeType}\nDevice: ${android.os.Build.MODEL ?: "Unknown"}\nAvailable location: ${record.location.ifBlank { "Unavailable" }}",
                             attachment = EmailAttachment(
                                 file = file,
                                 mimeType = record.mediaType.mimeType,
@@ -163,9 +187,13 @@ object EvidenceDelivery {
         )
     }
 
-    private fun sendDocument(token: String, chatId: String, file: File, record: EvidenceRecord) {
+    private fun sendMedia(token: String, chatId: String, file: File, record: EvidenceRecord) {
+        // Telegram uses dedicated photo/video methods. Large photos fall back to documents.
+        val route = telegramUploadRoute(record.mediaType, file.length())
+        val method = route.method
+        val fieldName = route.fieldName
         val boundary = "Vigil-${UUID.randomUUID()}"
-        val connection = (URL("https://api.telegram.org/bot$token/sendDocument")
+        val connection = (URL("https://api.telegram.org/bot$token/$method")
             .openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -173,7 +201,6 @@ object EvidenceDelivery {
             readTimeout = 90_000
             setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
         }
-
         try {
             connection.outputStream.buffered().use { output ->
                 fun field(name: String, value: String) {
@@ -182,28 +209,19 @@ object EvidenceDelivery {
                     output.write(value.toByteArray(Charsets.UTF_8))
                     output.write("\r\n".toByteArray())
                 }
-
                 field("chat_id", chatId)
-                field(
-                    "caption",
-                    "Vigil evidence\nEvent: ${record.eventId}\nType: ${record.mediaType.mimeType}\nCaptured/imported: ${record.createdAt}\nLast known location: ${record.location.ifBlank { "Unavailable" }}",
-                )
+                field("caption", "VIGIL SECURITY ALERT\nEvent: ${record.eventId}\nCaptured: ${record.createdAt}\nSource: ${record.source}\nMedia: ${record.mediaType.mimeType}\nDevice: ${android.os.Build.MODEL ?: "Unknown"}\nLocation: ${record.location.ifBlank { "Unavailable" }}")
                 output.write("--$boundary\r\n".toByteArray())
                 val uploadFileName = "${record.id}.${record.mediaType.extension}"
-                output.write(
-                    "Content-Disposition: form-data; name=\"document\"; filename=\"$uploadFileName\"\r\n".toByteArray()
-                )
+                output.write("Content-Disposition: form-data; name=\"$fieldName\"; filename=\"$uploadFileName\"\r\n".toByteArray())
                 output.write("Content-Type: ${record.mediaType.mimeType}\r\n\r\n".toByteArray())
                 file.inputStream().buffered().use { input -> input.copyTo(output) }
                 output.write("\r\n--$boundary--\r\n".toByteArray())
                 output.flush()
             }
-
             val code = connection.responseCode
             val response = (if (code in 200..299) connection.inputStream else connection.errorStream)
-                ?.bufferedReader()
-                ?.use { it.readText() }
-                .orEmpty()
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
             val payload = runCatching { JSONObject(response) }.getOrNull()
             val ok = payload?.optBoolean("ok", false) == true
             val apiCode = payload?.optInt("error_code", code) ?: code
@@ -217,6 +235,7 @@ object EvidenceDelivery {
             connection.disconnect()
         }
     }
+
 }
 
 data class EvidenceDeliverySummary(

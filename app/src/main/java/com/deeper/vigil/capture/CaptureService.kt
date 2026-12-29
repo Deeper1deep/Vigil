@@ -33,10 +33,11 @@ import com.deeper.vigil.evidence.EvidenceStore
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 
 /**
- * Owner-enabled intruder capture: front+back photo, front+back 15s video, 10s audio,
+ * Owner-enabled intruder capture: front+back photo, front+back 10s video, 10s audio,
  * sequentially. Each file is encrypted into EvidenceStore and queued for Telegram/email.
  * Runs as a visible foreground service (camera|microphone) as Android requires; if the
  * system refuses a background start, a tap-to-start notification is posted instead.
@@ -45,18 +46,63 @@ class CaptureService : Service() {
 
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var running = false
+    @Volatile private var stopRequested = false
+    @Volatile private var captureTask: Future<*>? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onDestroy() {
+        stopRequested = true
+        captureTask?.cancel(true)
+        executor.shutdownNow()
+        super.onDestroy()
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopRequested = true
+            captureTask?.cancel(true)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
         val onlySteps = intent?.getStringArrayListExtra(EXTRA_STEPS)
             ?.mapNotNull { runCatching { CapturePolicy.Step.valueOf(it) }.getOrNull() }
             ?.takeIf { it.isNotEmpty() }
-        startForegroundWithType()
+        val settings = VigilSettings(this)
+        val requestedPlan = onlySteps ?: CapturePolicy.plan(
+            settings.capturePhotos,
+            settings.captureVideos,
+            settings.captureAudio,
+        )
+        if (!hasPermission(Manifest.permission.CAMERA)) {
+            log("تعذر بدء التصوير", "صلاحية الكاميرا مش ممنوحة")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        val microphoneNeeded = requestedPlan.any {
+            it == CapturePolicy.Step.AUDIO ||
+                it == CapturePolicy.Step.FRONT_VIDEO ||
+                it == CapturePolicy.Step.BACK_VIDEO
+        } && hasPermission(Manifest.permission.RECORD_AUDIO)
+        try {
+            startForegroundWithType(microphoneNeeded)
+        } catch (error: Exception) {
+            // Android may reject camera/microphone foreground-service promotion when
+            // the start is not eligible under while-in-use restrictions. Do not crash:
+            // ask the owner to initiate capture from the visible notification instead.
+            log("تعذر بدء التصوير من الخلفية", error.message ?: "Android رفض تشغيل خدمة الكاميرا")
+            postTapToStart(this)
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if (running) return START_NOT_STICKY
+        // Reset cancellation only when a genuinely new capture task is about to start.
+        // A duplicate start must never undo a Stop request for the active task.
+        stopRequested = false
         running = true
-        executor.execute {
+        captureTask = executor.submit {
             try {
                 runCapture(force, onlySteps)
             } finally {
@@ -68,23 +114,23 @@ class CaptureService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startForegroundWithType() {
+    private fun startForegroundWithType(includeMicrophone: Boolean) {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "حماية Vigil", NotificationManager.IMPORTANCE_LOW)
         )
+        val stopIntent = PendingIntent.getService(this, 4208, Intent(this, CaptureService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("Vigil بيحمي تليفونك")
-            .setContentText("بيسجل أدلة محاولة الفتح")
+            .setContentTitle("Vigil evidence capture")
+            .setContentText("Camera capture is active. Tap Stop to end it immediately.")
             .setOngoing(true)
+            .addAction(android.R.drawable.ic_media_pause, "Stop", stopIntent)
             .build()
         if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(
-                NOTIFICATION_ID, notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-            )
+            val foregroundType = ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                (if (includeMicrophone) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0)
+            startForeground(NOTIFICATION_ID, notification, foregroundType)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
@@ -94,6 +140,7 @@ class CaptureService : Service() {
         val settings = VigilSettings(this)
         val now = System.currentTimeMillis()
         if (!CapturePolicy.shouldRun(now, settings.lastCaptureAt, force)) return
+        if (!settings.dualCameraEvidenceEnabled) return
         val plan = onlySteps ?: CapturePolicy.plan(settings.capturePhotos, settings.captureVideos, settings.captureAudio)
         if (plan.isEmpty()) return
         if (!force) settings.lastCaptureAt = now
@@ -102,6 +149,7 @@ class CaptureService : Service() {
         var saved = 0
         val failed = mutableListOf<CapturePolicy.Step>()
         for (step in plan) {
+            if (stopRequested || Thread.currentThread().isInterrupted) break
             val result = runCatching { captureStep(step) }
             val file = result.getOrNull()
             if (file == null || !file.isFile || file.length() == 0L) {
@@ -111,7 +159,7 @@ class CaptureService : Service() {
                 continue
             }
             try {
-                store.importFromFile(file, mediaTypeOf(step), eventId, "intruder_capture")
+                store.importFromFile(file, mediaTypeOf(step), eventId, step.name.lowercase())
                 saved++
                 log("اتسجل دليل", stepLabel(step))
             } catch (error: Exception) {
@@ -121,6 +169,7 @@ class CaptureService : Service() {
                 file.delete()
             }
         }
+        if (stopRequested) return
         if (saved > 0) {
             runCatching { EvidenceDelivery.deliverPending(applicationContext) }
         }
@@ -140,8 +189,8 @@ class CaptureService : Service() {
     private fun stepLabel(step: CapturePolicy.Step): String = when (step) {
         CapturePolicy.Step.FRONT_PHOTO -> "صورة أمامية"
         CapturePolicy.Step.BACK_PHOTO -> "صورة خلفية"
-        CapturePolicy.Step.FRONT_VIDEO -> "فيديو أمامي 15 ثانية"
-        CapturePolicy.Step.BACK_VIDEO -> "فيديو خلفي 15 ثانية"
+        CapturePolicy.Step.FRONT_VIDEO -> "فيديو أمامي 10 ثواني"
+        CapturePolicy.Step.BACK_VIDEO -> "فيديو خلفي 10 ثواني"
         CapturePolicy.Step.AUDIO -> "تسجيل صوت 10 ثواني"
     }
 
@@ -282,6 +331,7 @@ class CaptureService : Service() {
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
         var device: CameraDevice? = null
         var session: CameraCaptureSession? = null
+        var recordingCompleted = false
         try {
             recorder.apply {
                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
@@ -311,12 +361,14 @@ class CaptureService : Service() {
             session.setRepeatingRequest(request, null, handler)
             recorder.start()
             Thread.sleep(CapturePolicy.VIDEO_SECONDS * 1000L)
-            runCatching { recorder.stop() }
+            recorder.stop()
+            recordingCompleted = true
             return file
         } finally {
             runCatching { session?.close() }
             runCatching { device?.close() }
             runCatching { recorder.release() }
+            if (!recordingCompleted) file.delete()
             thread.quitSafely()
         }
     }
@@ -325,6 +377,7 @@ class CaptureService : Service() {
         check(hasPermission(Manifest.permission.RECORD_AUDIO)) { "صلاحية المايك مش ممنوحة" }
         val file = File(cacheDir, "capture-${System.currentTimeMillis()}.m4a")
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+        var recordingCompleted = false
         try {
             recorder.apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
@@ -337,10 +390,12 @@ class CaptureService : Service() {
                 start()
             }
             Thread.sleep(CapturePolicy.AUDIO_SECONDS * 1000L)
-            runCatching { recorder.stop() }
+            recorder.stop()
+            recordingCompleted = true
             return file
         } finally {
             runCatching { recorder.release() }
+            if (!recordingCompleted) file.delete()
         }
     }
 
@@ -353,6 +408,7 @@ class CaptureService : Service() {
     companion object {
         private const val CHANNEL_ID = "vigil_capture"
         private const val NOTIFICATION_ID = 4207
+        private const val ACTION_STOP = "com.deeper.vigil.action.STOP_CAPTURE"
         private const val EXTRA_FORCE = "force"
         private const val EXTRA_STEPS = "steps"
 
