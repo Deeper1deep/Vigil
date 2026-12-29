@@ -42,6 +42,32 @@ internal fun cleanupStaleDeliveryFiles(
         }
 }
 
+
+/**
+ * Removes abandoned encrypted-import/migration work files after a process crash.
+ * Only UUID-named work files directly inside the private evidence directory are eligible.
+ */
+internal fun cleanupStaleEvidenceWorkFiles(
+    evidenceDirectory: File,
+    nowMillis: Long,
+    maxAgeMillis: Long,
+): Int {
+    require(maxAgeMillis > 0) { "maxAgeMillis must be positive" }
+    val canonicalDirectory = evidenceDirectory.canonicalFile
+    return evidenceDirectory.listFiles().orEmpty().count { file ->
+        val name = file.name
+        val isWorkFile = name.startsWith(".") &&
+            (name.endsWith(".importing") || name.endsWith(".migrating")) &&
+            runCatching { UUID.fromString(name.substring(1).substringBeforeLast('.')).toString() == name.substring(1).substringBeforeLast('.') }
+                .getOrDefault(false)
+        val modifiedAt = file.lastModified()
+        val isExpired = modifiedAt > 0L && modifiedAt <= nowMillis && nowMillis - modifiedAt >= maxAgeMillis
+        if (
+            isWorkFile && file.isFile && file.canonicalFile.parentFile == canonicalDirectory && isExpired
+        ) file.delete() else false
+    }
+}
+
 enum class EvidenceMediaType(val mimeType: String, val extension: String) {
     IMAGE_JPEG("image/jpeg", "jpg"),
     IMAGE_PNG("image/png", "png"),
@@ -99,6 +125,7 @@ class EvidenceStore(context: Context) {
     fun importFromUri(uri: Uri, eventId: String, source: String = "owner_selected"): EvidenceRecord {
         synchronized(INDEX_LOCK) {
         require(eventId.isNotBlank()) { "eventId must not be blank" }
+        cleanupStaleEvidenceWorkFiles(directory, System.currentTimeMillis(), STALE_EVIDENCE_WORK_FILE_AGE_MS)
         val resolver = appContext.contentResolver
         val mediaType = EvidenceMediaType.fromMimeType(resolver.getType(uri))
             ?: throw IllegalArgumentException("Unsupported evidence MIME type")
@@ -151,20 +178,26 @@ class EvidenceStore(context: Context) {
             }
             return record.copy(location = location)
         } catch (error: Exception) {
-            temporary.delete()
-            destination.delete()
+            if (temporary.exists() && !temporary.delete()) {
+                error.addSuppressed(IOException("Unable to remove incomplete encrypted import file"))
+            }
+            // Once renamed, preserve the encrypted destination on metadata-commit failure.
+            // SharedPreferences.commit() can report a disk error after its in-memory state changed;
+            // deleting the file here could leave a durable index pointing at missing evidence.
             throw error
         }
             }
     }
 
     fun list(): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
+        cleanupStaleEvidenceWorkFiles(directory, System.currentTimeMillis(), STALE_EVIDENCE_WORK_FILE_AGE_MS)
         readRecords()
             .map { it.copy(location = secureStore.get(locationKey(it.id)).take(MAX_LOCATION_LENGTH)) }
             .sortedByDescending { it.createdAt }
     }
 
     fun pending(targets: Set<String>): List<EvidenceRecord> = synchronized(INDEX_LOCK) {
+        cleanupStaleEvidenceWorkFiles(directory, System.currentTimeMillis(), STALE_EVIDENCE_WORK_FILE_AGE_MS)
         readRecords()
             .filter { record -> hasUnresolvedDeliveryTarget(record, targets) }
             .map { it.copy(location = secureStore.get(locationKey(it.id)).take(MAX_LOCATION_LENGTH)) }
@@ -178,6 +211,7 @@ class EvidenceStore(context: Context) {
     @Throws(IOException::class)
     fun fileFor(record: EvidenceRecord): File? {
         synchronized(INDEX_LOCK) {
+        cleanupStaleEvidenceWorkFiles(directory, System.currentTimeMillis(), STALE_EVIDENCE_WORK_FILE_AGE_MS)
         val currentRecord = readRecords().firstOrNull { it.id == record.id } ?: return null
         val safeName = File(currentRecord.fileName).name
         if (safeName != currentRecord.fileName) return null
@@ -270,7 +304,11 @@ class EvidenceStore(context: Context) {
                 encryptedFile.delete()
                 throw error
             }
-            legacyFile.delete()
+            if (legacyFile.exists() && !legacyFile.delete()) {
+                // Metadata already points to the authenticated encrypted copy. A later fileFor()
+                // call will retry removal; never silently leave plaintext behind.
+                throw IOException("Encrypted evidence was migrated, but the legacy plaintext copy could not be removed")
+            }
             return record.copy(fileName = encryptedName)
         } finally {
             temporary.delete()
@@ -465,6 +503,7 @@ class EvidenceStore(context: Context) {
         const val MAX_TOTAL_BYTES = 250L * 1024 * 1024
         const val MAX_ITEMS = 100
         const val STALE_DELIVERY_FILE_AGE_MS = 60L * 60L * 1000L
+        const val STALE_EVIDENCE_WORK_FILE_AGE_MS = 24L * 60L * 60L * 1000L
         private const val PREFS_NAME = "vigil_evidence_index"
         private const val KEY_RECORDS = "records"
         private const val DIRECTORY_NAME = "vigil_evidence"
