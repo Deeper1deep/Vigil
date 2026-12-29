@@ -213,6 +213,22 @@ class VigilSettings(context: Context) {
         get() = prefs.getString(KEY_TG_CHAT, "").orEmpty()
         set(value) = prefs.edit().putString(KEY_TG_CHAT, value.trim()).apply()
 
+    var capturePhotos: Boolean
+        get() = prefs.getBoolean(KEY_CAPTURE_PHOTOS, true)
+        set(value) = prefs.edit().putBoolean(KEY_CAPTURE_PHOTOS, value).apply()
+
+    var captureVideos: Boolean
+        get() = prefs.getBoolean(KEY_CAPTURE_VIDEOS, true)
+        set(value) = prefs.edit().putBoolean(KEY_CAPTURE_VIDEOS, value).apply()
+
+    var captureAudio: Boolean
+        get() = prefs.getBoolean(KEY_CAPTURE_AUDIO, true)
+        set(value) = prefs.edit().putBoolean(KEY_CAPTURE_AUDIO, value).apply()
+
+    var lastCaptureAt: Long
+        get() = prefs.getLong(KEY_LAST_CAPTURE, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_CAPTURE, value).apply()
+
     private companion object {
         const val KEY_SMS_SECRET = "sms_secret"
         const val ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
@@ -245,5 +261,9 @@ class VigilSettings(context: Context) {
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"
         const val KEY_MUTED_UNTIL = "muted_until"
+        const val KEY_CAPTURE_PHOTOS = "capture_photos"
+        const val KEY_CAPTURE_VIDEOS = "capture_videos"
+        const val KEY_CAPTURE_AUDIO = "capture_audio"
+        const val KEY_LAST_CAPTURE = "last_capture_at"
     }
 }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.LogEntry
+import com.deeper.vigil.capture.CaptureService
 import com.deeper.vigil.notify.AlertDispatcher
 
 /**
@@ -12,7 +13,8 @@ import com.deeper.vigil.notify.AlertDispatcher
  *
  * This only observes PIN/password/pattern events that Android exposes to an active device
  * administrator with the watch-login policy. It does not read credentials or observe biometric
- * failures, and it cannot start camera/microphone capture from this background callback.
+ * failures. At the threshold it asks CaptureService to record evidence; Android may refuse a
+ * background camera start, in which case a tap-to-start notification is posted instead.
  */
 class VigilAdmin : DeviceAdminReceiver() {
 
@@ -33,6 +35,7 @@ class VigilAdmin : DeviceAdminReceiver() {
                 detail = "تم رصد ${count} محاولتين فاشلتين لفتح قفل Android خلال عشر دقائق.",
                 actor = "شاشة قفل Android",
             )
+            CaptureService.start(context, force = false)
         }
     }
 

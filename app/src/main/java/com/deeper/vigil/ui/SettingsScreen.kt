@@ -15,6 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -396,10 +398,55 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
+                SectionTitle("التصوير والتسجيل")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "بعد محاولتين فتح فاشلين: صورة أمامية وخلفية، فيديو أمامي وخلفي 15 ثانية، وصوت 10 ثواني. " +
+                        "الملفات بتتشفر وتتبعت تيليجرام وإيميل. محتاج صلاحية كاميرا ومايك، وأندرويد ممكن يمنع البدء من الخلفية وساعتها هيظهر إشعار تبدأ منه بلمسة.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                var capPhotos by remember { mutableStateOf(settings.capturePhotos) }
+                var capVideos by remember { mutableStateOf(settings.captureVideos) }
+                var capAudio by remember { mutableStateOf(settings.captureAudio) }
+                GhostButton(if (capPhotos) "الصور: شغالة" else "الصور: مقفولة") {
+                    capPhotos = !capPhotos; settings.capturePhotos = capPhotos
+                }
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (capVideos) "الفيديو: شغال" else "الفيديو: مقفول") {
+                    capVideos = !capVideos; settings.captureVideos = capVideos
+                }
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (capAudio) "الصوت: شغال" else "الصوت: مقفول") {
+                    capAudio = !capAudio; settings.captureAudio = capAudio
+                }
+                Spacer(Modifier.height(8.dp))
+                val permissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { }
+                PrimaryButton(text = "ادّي صلاحية الكاميرا والمايك", onClick = {
+                    permissionLauncher.launch(
+                        arrayOf(
+                            android.Manifest.permission.CAMERA,
+                            android.Manifest.permission.RECORD_AUDIO,
+                        )
+                    )
+                })
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(text = "جرّب التصوير دلوقتي", onClick = {
+                    com.deeper.vigil.capture.CaptureService.start(context, force = true)
+                })
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
                 SectionTitle("عن التطبيق")
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "Vigil مش بيصوّر ومش بيسجّل صوت. اللي بيعمله مكتوب في README على GitHub.",
+                    "التصوير والتسجيل بيشتغلوا بس لو فعّلتهم واديت الصلاحيات. اللي التطبيق بيعمله مكتوب في README على GitHub.",
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )

@@ -1,0 +1,370 @@
+package com.deeper.vigil.capture
+
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.graphics.ImageFormat
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.media.ImageReader
+import android.media.MediaRecorder
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import androidx.core.content.ContextCompat
+import com.deeper.vigil.data.EventLog
+import com.deeper.vigil.data.LogEntry
+import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.evidence.EvidenceDelivery
+import com.deeper.vigil.evidence.EvidenceMediaType
+import com.deeper.vigil.evidence.EvidenceStore
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Owner-enabled intruder capture: front+back photo, front+back 15s video, 10s audio,
+ * sequentially. Each file is encrypted into EvidenceStore and queued for Telegram/email.
+ * Runs as a visible foreground service (camera|microphone) as Android requires; if the
+ * system refuses a background start, a tap-to-start notification is posted instead.
+ */
+class CaptureService : Service() {
+
+    private val executor = Executors.newSingleThreadExecutor()
+    @Volatile private var running = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
+        startForegroundWithType()
+        if (running) return START_NOT_STICKY
+        running = true
+        executor.execute {
+            try {
+                runCapture(force)
+            } finally {
+                running = false
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startForegroundWithType() {
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL_ID, "حماية Vigil", NotificationManager.IMPORTANCE_LOW)
+        )
+        val notification = Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Vigil بيحمي تليفونك")
+            .setContentText("بيسجل أدلة محاولة الفتح")
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(
+                NOTIFICATION_ID, notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun runCapture(force: Boolean) {
+        val settings = VigilSettings(this)
+        val now = System.currentTimeMillis()
+        if (!CapturePolicy.shouldRun(now, settings.lastCaptureAt, force)) return
+        val plan = CapturePolicy.plan(settings.capturePhotos, settings.captureVideos, settings.captureAudio)
+        if (plan.isEmpty()) return
+        settings.lastCaptureAt = now
+        val eventId = "capture-$now"
+        val store = EvidenceStore(this)
+        var saved = 0
+        for (step in plan) {
+            val result = runCatching { captureStep(step) }
+            val file = result.getOrNull()
+            if (file == null || !file.isFile || file.length() == 0L) {
+                log("تعذر تسجيل دليل", "${stepLabel(step)}: ${result.exceptionOrNull()?.message ?: "ملف فاضي"}")
+                file?.delete()
+                continue
+            }
+            try {
+                store.importFromFile(file, mediaTypeOf(step), eventId, "intruder_capture")
+                saved++
+                log("اتسجل دليل", stepLabel(step))
+            } catch (error: Exception) {
+                log("تعذر حفظ دليل", "${stepLabel(step)}: ${error.message}")
+            } finally {
+                file.delete()
+            }
+        }
+        if (saved > 0) {
+            runCatching { EvidenceDelivery.deliverPending(applicationContext) }
+        }
+    }
+
+    private fun stepLabel(step: CapturePolicy.Step): String = when (step) {
+        CapturePolicy.Step.FRONT_PHOTO -> "صورة أمامية"
+        CapturePolicy.Step.BACK_PHOTO -> "صورة خلفية"
+        CapturePolicy.Step.FRONT_VIDEO -> "فيديو أمامي 15 ثانية"
+        CapturePolicy.Step.BACK_VIDEO -> "فيديو خلفي 15 ثانية"
+        CapturePolicy.Step.AUDIO -> "تسجيل صوت 10 ثواني"
+    }
+
+    private fun mediaTypeOf(step: CapturePolicy.Step): EvidenceMediaType = when (step) {
+        CapturePolicy.Step.FRONT_PHOTO, CapturePolicy.Step.BACK_PHOTO -> EvidenceMediaType.IMAGE_JPEG
+        CapturePolicy.Step.FRONT_VIDEO, CapturePolicy.Step.BACK_VIDEO -> EvidenceMediaType.VIDEO_MP4
+        CapturePolicy.Step.AUDIO -> EvidenceMediaType.AUDIO_MP4
+    }
+
+    private fun captureStep(step: CapturePolicy.Step): File = when (step) {
+        CapturePolicy.Step.FRONT_PHOTO -> takePhoto(front = true)
+        CapturePolicy.Step.BACK_PHOTO -> takePhoto(front = false)
+        CapturePolicy.Step.FRONT_VIDEO -> recordVideo(front = true)
+        CapturePolicy.Step.BACK_VIDEO -> recordVideo(front = false)
+        CapturePolicy.Step.AUDIO -> recordAudio()
+    }
+
+    private fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun cameraId(front: Boolean): String {
+        val manager = getSystemService(CameraManager::class.java)
+        val wanted = if (front) {
+            CameraCharacteristics.LENS_FACING_FRONT
+        } else {
+            CameraCharacteristics.LENS_FACING_BACK
+        }
+        return manager.cameraIdList.firstOrNull { id ->
+            manager.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.LENS_FACING) == wanted
+        } ?: throw IllegalStateException("الكاميرا مش متاحة")
+    }
+
+    private fun openCamera(id: String, handler: Handler): CameraDevice {
+        check(hasPermission(Manifest.permission.CAMERA)) { "صلاحية الكاميرا مش ممنوحة" }
+        val latch = CountDownLatch(1)
+        var device: CameraDevice? = null
+        var failure: Exception? = null
+        getSystemService(CameraManager::class.java).openCamera(
+            id,
+            object : CameraDevice.StateCallback() {
+                override fun onOpened(camera: CameraDevice) {
+                    device = camera
+                    latch.countDown()
+                }
+
+                override fun onDisconnected(camera: CameraDevice) {
+                    camera.close()
+                    failure = IllegalStateException("الكاميرا اتفصلت")
+                    latch.countDown()
+                }
+
+                override fun onError(camera: CameraDevice, error: Int) {
+                    camera.close()
+                    failure = IllegalStateException("خطأ كاميرا $error")
+                    latch.countDown()
+                }
+            },
+            handler,
+        )
+        check(latch.await(10, TimeUnit.SECONDS)) { "الكاميرا ما فتحتش" }
+        failure?.let { throw it }
+        return device ?: throw IllegalStateException("الكاميرا ما فتحتش")
+    }
+
+    private fun createSession(
+        device: CameraDevice,
+        surfaces: List<android.view.Surface>,
+        handler: Handler,
+    ): CameraCaptureSession {
+        val latch = CountDownLatch(1)
+        var session: CameraCaptureSession? = null
+        var failure: Exception? = null
+        @Suppress("DEPRECATION")
+        device.createCaptureSession(
+            surfaces,
+            object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(configured: CameraCaptureSession) {
+                    session = configured
+                    latch.countDown()
+                }
+
+                override fun onConfigureFailed(configured: CameraCaptureSession) {
+                    failure = IllegalStateException("جلسة الكاميرا فشلت")
+                    latch.countDown()
+                }
+            },
+            handler,
+        )
+        check(latch.await(10, TimeUnit.SECONDS)) { "جلسة الكاميرا ما بدأتش" }
+        failure?.let { throw it }
+        return session ?: throw IllegalStateException("جلسة الكاميرا ما بدأتش")
+    }
+
+    private fun takePhoto(front: Boolean): File {
+        val thread = HandlerThread("vigil-capture").apply { start() }
+        val handler = Handler(thread.looper)
+        val reader = ImageReader.newInstance(1280, 960, ImageFormat.JPEG, 2)
+        var device: CameraDevice? = null
+        var session: CameraCaptureSession? = null
+        try {
+            device = openCamera(cameraId(front), handler)
+            session = createSession(device, listOf(reader.surface), handler)
+            val latch = CountDownLatch(1)
+            var bytes: ByteArray? = null
+            reader.setOnImageAvailableListener({ r ->
+                r.acquireLatestImage()?.use { image ->
+                    val buffer = image.planes[0].buffer
+                    bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
+                }
+                latch.countDown()
+            }, handler)
+            val request = device.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(reader.surface)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+                set(CaptureRequest.JPEG_QUALITY, 85)
+            }.build()
+            session.capture(request, null, handler)
+            check(latch.await(15, TimeUnit.SECONDS)) { "الصورة ما اتاخدتش" }
+            val data = bytes ?: throw IllegalStateException("الصورة فاضية")
+            return File(cacheDir, "capture-${System.currentTimeMillis()}.jpg").apply {
+                writeBytes(data)
+            }
+        } finally {
+            runCatching { session?.close() }
+            runCatching { device?.close() }
+            runCatching { reader.close() }
+            thread.quitSafely()
+        }
+    }
+
+    private fun recordVideo(front: Boolean): File {
+        val thread = HandlerThread("vigil-video").apply { start() }
+        val handler = Handler(thread.looper)
+        val file = File(cacheDir, "capture-${System.currentTimeMillis()}.mp4")
+        val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+        var device: CameraDevice? = null
+        var session: CameraCaptureSession? = null
+        try {
+            recorder.apply {
+                if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                    setAudioSource(MediaRecorder.AudioSource.MIC)
+                }
+                setVideoSource(MediaRecorder.VideoSource.SURFACE)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setOutputFile(file.absolutePath)
+                setVideoEncodingBitRate(1_000_000)
+                setVideoFrameRate(24)
+                setVideoSize(640, 480)
+                setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+                if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
+                    setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                    setAudioEncodingBitRate(64_000)
+                    setAudioSamplingRate(44_100)
+                }
+                prepare()
+            }
+            device = openCamera(cameraId(front), handler)
+            session = createSession(device, listOf(recorder.surface), handler)
+            val request = device.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                addTarget(recorder.surface)
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_VIDEO)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON)
+            }.build()
+            session.setRepeatingRequest(request, null, handler)
+            recorder.start()
+            Thread.sleep(CapturePolicy.VIDEO_SECONDS * 1000L)
+            runCatching { recorder.stop() }
+            return file
+        } finally {
+            runCatching { session?.close() }
+            runCatching { device?.close() }
+            runCatching { recorder.release() }
+            thread.quitSafely()
+        }
+    }
+
+    private fun recordAudio(): File {
+        check(hasPermission(Manifest.permission.RECORD_AUDIO)) { "صلاحية المايك مش ممنوحة" }
+        val file = File(cacheDir, "capture-${System.currentTimeMillis()}.m4a")
+        val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
+        try {
+            recorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setOutputFile(file.absolutePath)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioEncodingBitRate(64_000)
+                setAudioSamplingRate(44_100)
+                prepare()
+                start()
+            }
+            Thread.sleep(CapturePolicy.AUDIO_SECONDS * 1000L)
+            runCatching { recorder.stop() }
+            return file
+        } finally {
+            runCatching { recorder.release() }
+        }
+    }
+
+    private fun log(title: String, detail: String) {
+        runCatching {
+            EventLog(this).tryAdd(LogEntry(System.currentTimeMillis(), title, detail, "التصوير"))
+        }
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "vigil_capture"
+        private const val NOTIFICATION_ID = 4207
+        private const val EXTRA_FORCE = "force"
+
+        /** Best-effort start; if Android blocks the background start, post a tap-to-start alert. */
+        fun start(context: Context, force: Boolean = false) {
+            val intent = Intent(context, CaptureService::class.java)
+                .putExtra(EXTRA_FORCE, force)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (error: Exception) {
+                postTapToStart(context)
+            }
+        }
+
+        private fun postTapToStart(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "حماية Vigil", NotificationManager.IMPORTANCE_HIGH)
+            )
+            val pending = PendingIntent.getService(
+                context, 1,
+                Intent(context, CaptureService::class.java).putExtra(EXTRA_FORCE, true),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = Notification.Builder(context, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_lock_lock)
+                .setContentTitle("محاولات فتح فاشلة")
+                .setContentText("دوس عشان Vigil يسجل أدلة التصوير")
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build()
+            runCatching { manager.notify(NOTIFICATION_ID + 1, notification) }
+        }
+    }
+}

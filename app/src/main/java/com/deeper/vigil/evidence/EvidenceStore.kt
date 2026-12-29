@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileInputStream
 import java.io.IOException
+import java.io.InputStream
 import java.util.UUID
 import com.deeper.vigil.location.LocationHelper
 import com.deeper.vigil.data.SecureStore
@@ -110,9 +111,8 @@ internal fun hasUnresolvedDeliveryTarget(record: EvidenceRecord, targets: Set<St
 /**
  * Private, app-internal evidence storage and durable delivery queue.
  *
- * Media must be explicitly supplied by an owner-authorized capture flow or Android's
- * system photo picker. This class does not start camera/microphone capture from a receiver,
- * does not expose files to other apps, and never uploads media by itself.
+ * Media comes from the owner-enabled capture flow or Android's system photo picker.
+ * This class does not expose files to other apps and never uploads media by itself.
  */
 class EvidenceStore(context: Context) {
     private val appContext = context.applicationContext
@@ -123,12 +123,32 @@ class EvidenceStore(context: Context) {
 
     @Throws(IOException::class)
     fun importFromUri(uri: Uri, eventId: String, source: String = "owner_selected"): EvidenceRecord {
-        synchronized(INDEX_LOCK) {
-        require(eventId.isNotBlank()) { "eventId must not be blank" }
-        cleanupStaleEvidenceWorkFiles(directory, System.currentTimeMillis(), STALE_EVIDENCE_WORK_FILE_AGE_MS)
         val resolver = appContext.contentResolver
         val mediaType = EvidenceMediaType.fromMimeType(resolver.getType(uri))
             ?: throw IllegalArgumentException("Unsupported evidence MIME type")
+        return importStream(mediaType, eventId, source) {
+            resolver.openInputStream(uri) ?: throw IOException("Unable to open selected media")
+        }
+    }
+
+    /** Imports a capture file the app itself just recorded; caller deletes the plaintext after. */
+    @Throws(IOException::class)
+    fun importFromFile(
+        file: File,
+        mediaType: EvidenceMediaType,
+        eventId: String,
+        source: String,
+    ): EvidenceRecord = importStream(mediaType, eventId, source) { FileInputStream(file) }
+
+    private fun importStream(
+        mediaType: EvidenceMediaType,
+        eventId: String,
+        source: String,
+        open: () -> InputStream,
+    ): EvidenceRecord {
+        synchronized(INDEX_LOCK) {
+        require(eventId.isNotBlank()) { "eventId must not be blank" }
+        cleanupStaleEvidenceWorkFiles(directory, System.currentTimeMillis(), STALE_EVIDENCE_WORK_FILE_AGE_MS)
 
         val current = readRecords()
         if (current.size >= MAX_ITEMS) throw IOException("Evidence queue is full")
@@ -145,7 +165,7 @@ class EvidenceStore(context: Context) {
         var copied = 0L
 
         try {
-            val input = resolver.openInputStream(uri) ?: throw IOException("Unable to open selected media")
+            val input = open()
             input.use { sourceStream ->
                 temporary.outputStream().buffered().use { output ->
                     copied = crypto.encrypt(sourceStream, output, MAX_FILE_BYTES, evidenceAad(id, eventId, mediaType))
