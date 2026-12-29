@@ -25,6 +25,30 @@ internal class TelegramPermanentFailureException(message: String) : IOException(
 internal fun isPermanentTelegramResponse(code: Int): Boolean =
     code in 400..499 && code !in setOf(408, 409, 425, 429)
 
+internal data class TelegramUploadRoute(val method: String, val fieldName: String)
+
+private const val MAX_TELEGRAM_PHOTO_BYTES = 10L * 1024L * 1024L
+private const val MAX_TELEGRAM_VIDEO_BYTES = 50L * 1024L * 1024L
+
+internal fun telegramUploadRoute(
+    mediaType: EvidenceMediaType,
+    sizeBytes: Long,
+): TelegramUploadRoute {
+    require(sizeBytes >= 0L) { "Evidence size cannot be negative" }
+    return when (mediaType) {
+        EvidenceMediaType.IMAGE_JPEG, EvidenceMediaType.IMAGE_PNG, EvidenceMediaType.IMAGE_WEBP ->
+            if (sizeBytes <= MAX_TELEGRAM_PHOTO_BYTES) TelegramUploadRoute("sendPhoto", "photo")
+            else TelegramUploadRoute("sendDocument", "document")
+        EvidenceMediaType.VIDEO_MP4 -> {
+            if (sizeBytes > MAX_TELEGRAM_VIDEO_BYTES) {
+                throw TelegramPermanentFailureException("Telegram video exceeds the 50 MiB upload limit")
+            }
+            TelegramUploadRoute("sendVideo", "video")
+        }
+        else -> TelegramUploadRoute("sendDocument", "document")
+    }
+}
+
 object EvidenceDelivery {
 
     @Synchronized
@@ -165,16 +189,9 @@ object EvidenceDelivery {
 
     private fun sendMedia(token: String, chatId: String, file: File, record: EvidenceRecord) {
         // Telegram uses dedicated photo/video methods. Large photos fall back to documents.
-        val (method, fieldName) = when (record.mediaType) {
-            EvidenceMediaType.IMAGE_JPEG, EvidenceMediaType.IMAGE_PNG, EvidenceMediaType.IMAGE_WEBP ->
-                if (file.length() <= MAX_TELEGRAM_PHOTO_BYTES) "sendPhoto" to "photo"
-                else "sendDocument" to "document"
-            EvidenceMediaType.VIDEO_MP4 -> "sendVideo" to "video"
-            else -> "sendDocument" to "document"
-        }
-        if (record.mediaType == EvidenceMediaType.VIDEO_MP4 && file.length() > MAX_TELEGRAM_VIDEO_BYTES) {
-            throw TelegramPermanentFailureException("Telegram video exceeds the 50 MiB upload limit")
-        }
+        val route = telegramUploadRoute(record.mediaType, file.length())
+        val method = route.method
+        val fieldName = route.fieldName
         val boundary = "Vigil-${UUID.randomUUID()}"
         val connection = (URL("https://api.telegram.org/bot$token/$method")
             .openConnection() as HttpURLConnection).apply {
@@ -219,8 +236,6 @@ object EvidenceDelivery {
         }
     }
 
-    private const val MAX_TELEGRAM_PHOTO_BYTES = 10L * 1024L * 1024L
-    private const val MAX_TELEGRAM_VIDEO_BYTES = 50L * 1024L * 1024L
 }
 
 data class EvidenceDeliverySummary(
