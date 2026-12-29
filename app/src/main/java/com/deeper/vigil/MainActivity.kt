@@ -224,14 +224,24 @@ private fun VigilApp() {
                                 }
                             },
                         )
-                        1 -> AlertDispatcher.dispatch(
-                            context,
-                            "طلب الموقع",
-                            com.deeper.vigil.location.LocationHelper.describe(
-                                com.deeper.vigil.location.LocationHelper.lastKnown(context)
-                            ),
-                            "انت",
-                        )
+                        1 -> {
+                            // Dispatch once per visit to this tab, never during composition:
+                            // recomposition would otherwise spam a new alert every redraw.
+                            androidx.compose.runtime.LaunchedEffect(Unit) {
+                                AlertDispatcher.dispatch(
+                                    context,
+                                    "طلب الموقع",
+                                    com.deeper.vigil.location.LocationHelper.describe(
+                                        com.deeper.vigil.location.LocationHelper.lastKnown(context)
+                                    ),
+                                    "انت",
+                                )
+                            }
+                            androidx.compose.material3.Text(
+                                "اتبعت طلب الموقع. النتيجة هتوصلك على تيليجرام والإيميل وتتسجل في السجل.",
+                                modifier = androidx.compose.ui.Modifier.padding(16.dp),
+                            )
+                        }
                         2 -> LogScreen()
                         3 -> ControlScreen()
                         else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })

@@ -46,16 +46,24 @@ class PendingAlerts(context: Context) {
         items
     }
 
+    // Identity is (at, title, detail): delivery flags change while an alert is being sent,
+    // so full data-class equality would fail to find the stored copy and leave it queued.
+    private fun PendingAlert.sameAlert(other: PendingAlert): Boolean =
+        at == other.at && title == other.title && detail == other.detail
+
     fun remove(item: PendingAlert) = synchronized(LOCK) {
-        save(readItems().toMutableList().apply { remove(item) })
+        val items = readItems().toMutableList()
+        val index = items.indexOfFirst { it.sameAlert(item) }
+        if (index >= 0) items.removeAt(index)
+        save(items)
     }
 
     fun markEmailPermanentlyFailed(item: PendingAlert) = synchronized(LOCK) {
-        save(readItems().map { if (it == item) it.copy(emailPermanentlyFailed = true) else it })
+        save(readItems().map { if (it.sameAlert(item)) it.copy(emailPermanentlyFailed = true) else it })
     }
 
     fun markTelegramDelivered(item: PendingAlert) = synchronized(LOCK) {
-        save(readItems().map { if (it == item) it.copy(telegramDelivered = true) else it })
+        save(readItems().map { if (it.sameAlert(item)) it.copy(telegramDelivered = true) else it })
     }
 
     /** Called when the owner saves new SMTP credentials, so queued alerts may retry email. */

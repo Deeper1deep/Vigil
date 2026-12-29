@@ -77,9 +77,9 @@ object AlertDispatcher {
             }.getOrDefault(false)
             if (delivered) {
                 runCatching { pending.remove(item) }
-            } else {
-                return false
             }
+            // A failing alert must not block newer ones behind it; it stays queued and
+            // is retried on the next flush while the rest of the batch proceeds.
         }
         // More than one batch may be queued; the caller must retry until the durable queue drains.
         return pending.list().isEmpty()
