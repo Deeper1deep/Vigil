@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -269,16 +268,18 @@ fun HomeScreen(
 
 @Composable
 private fun ActivityRow(entry: LogEntry) {
-    val (icon, tone) = when {
+    val iconTone = when {
         entry.title.contains("غلط") || entry.title.contains("اقتحام") ->
-            Icons.Filled.Warning to VigilColors.Bad
-        entry.title.contains("موقع") -> Icons.Filled.LocationOn to VigilColors.Accent
+            Pair(Icons.Filled.Warning, VigilColors.Bad)
+        entry.title.contains("موقع") -> Pair(Icons.Filled.LocationOn, VigilColors.Accent)
         entry.title.contains("تصوير") || entry.title.contains("أدلة") ->
-            Icons.Filled.CameraAlt to VigilColors.Primary
+            Pair(Icons.Filled.Lock, VigilColors.Primary)
         entry.title.contains("تيليجرام") || entry.title.contains("بوت") ->
-            Icons.Filled.Send to VigilColors.Primary
-        else -> Icons.Filled.Notifications to VigilColors.TextSecondary
+            Pair(Icons.Filled.Send, VigilColors.Primary)
+        else -> Pair(Icons.Filled.Notifications, VigilColors.TextSecondary)
     }
+    val icon = iconTone.first
+    val tone = iconTone.second
     Row(verticalAlignment = Alignment.CenterVertically) {
         IconTile(icon, tone, tone.copy(alpha = 0.12f), 40)
         Spacer(Modifier.width(12.dp))
