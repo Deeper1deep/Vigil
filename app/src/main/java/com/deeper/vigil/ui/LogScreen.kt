@@ -45,6 +45,17 @@ fun LogScreen() {
     val logError = logRead.exceptionOrNull()?.message
     var evidenceBusy by remember { mutableStateOf(false) }
     var evidenceStatus by remember { mutableStateOf("") }
+    // Evidence that permanently failed on some destination and is still
+    // waiting on-device; recomputed whenever the log refreshes or a retry
+    // finishes (evidenceStatus changes) so the retry button tracks reality.
+    val permanentlyFailedCount = remember(context, refreshToken, evidenceStatus) {
+        runCatching {
+            EvidenceStore(context).list().count { record ->
+                record.state != com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED &&
+                    record.permanentlyFailedTargets.isNotEmpty()
+            }
+        }.getOrDefault(0)
+    }
 
     val evidencePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -139,6 +150,57 @@ fun LogScreen() {
                 if (evidenceStatus.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(evidenceStatus, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+                if (permanentlyFailedCount > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "عدد الأدلة اللي فشل إرسالها بشكل نهائي ومحفوظة على الجهاز: $permanentlyFailedCount. " +
+                            "بعد ما تراجع إعدادات Telegram والإيميل، تقدر تعيد إرسالها من هنا.",
+                        color = VigilColors.Warn,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            if (!evidenceBusy) {
+                                evidenceBusy = true
+                                Thread({
+                                    val message = runCatching {
+                                        val store = EvidenceStore(context)
+                                        store.clearPermanentlyFailed()
+                                        val result = EvidenceDelivery.deliverPending(context)
+                                        com.deeper.vigil.evidence.EvidenceDeliveryScheduler
+                                            .enqueueNow(context)
+                                        val remaining = store.list().count { record ->
+                                            record.state !=
+                                                com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED &&
+                                                record.permanentlyFailedTargets.isNotEmpty()
+                                        }
+                                        when {
+                                            remaining > 0 ->
+                                                "لسه فيه $remaining دليل فشل إرساله بشكل نهائي. " +
+                                                    "راجع إعدادات Telegram والإيميل وحاول تاني."
+                                            result.failed > 0 ->
+                                                "الأدلة رجعت لقائمة الانتظار، وهيتعاد إرسالها تلقائيًا " +
+                                                    "لما الشبكة ترجع."
+                                            else -> "تمت إعادة إرسال الأدلة الفاشلة."
+                                        }
+                                    }.getOrElse {
+                                        "تعذرت إعادة إرسال الأدلة: ${it.message ?: "خطأ غير معروف"}"
+                                    }
+                                    Handler(Looper.getMainLooper()).post {
+                                        evidenceStatus = message
+                                        evidenceBusy = false
+                                        refreshToken++
+                                    }
+                                }, "vigil-evidence-retry").start()
+                            }
+                        },
+                        enabled = !evidenceBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("إعادة إرسال الأدلة الفاشلة")
+                    }
                 }
             }
         }

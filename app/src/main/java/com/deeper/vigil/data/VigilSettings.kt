@@ -110,11 +110,16 @@ class VigilSettings(context: Context) {
         get() = prefs.getBoolean(KEY_HIDE_NOTIFICATION, true)
         set(value) = prefs.edit().putBoolean(KEY_HIDE_NOTIFICATION, value).apply()
 
+    /**
+     * Fresh installs default to VISIBLE: silent background mode is routinely killed by
+     * Android/OEM battery policy, so protection must not start out unreliable. A mode the
+     * owner already saved is never overridden by this default.
+     */
     var serviceMode: ServiceMode
         get() = runCatching {
-            ServiceMode.valueOf(prefs.getString(KEY_SERVICE_MODE, ServiceMode.SILENT.name).orEmpty())
-        }.getOrDefault(ServiceMode.SILENT)
-        set(value) = prefs.edit().putString(KEY_SERVICE_MODE, value.name).apply()
+            ServiceMode.valueOf(prefs.getString(KEY_SERVICE_MODE, ServiceMode.VISIBLE.name).orEmpty())
+        }.getOrDefault(ServiceMode.VISIBLE)
+        set(value) { prefs.edit().putString(KEY_SERVICE_MODE, value.name).commit() }
 
     var serviceStartedAt: Long
         get() = prefs.getLong(KEY_SERVICE_STARTED, 0L)
@@ -211,7 +216,7 @@ class VigilSettings(context: Context) {
     /** The owner's private chat with the bot. Commands from any other chat are refused. */
     var ownerChatId: String
         get() = prefs.getString(KEY_TG_CHAT, "").orEmpty()
-        set(value) = prefs.edit().putString(KEY_TG_CHAT, value.trim()).apply()
+        set(value) { prefs.edit().putString(KEY_TG_CHAT, value.trim()).commit() }
 
     /** Owner-controlled master switch for camera evidence; disabled on fresh installs. */
     var dualCameraEvidenceEnabled: Boolean
@@ -232,15 +237,25 @@ class VigilSettings(context: Context) {
 
     var pendingCapture: Boolean
         get() = prefs.getBoolean(KEY_PENDING_CAPTURE, false)
-        set(value) = prefs.edit().putBoolean(KEY_PENDING_CAPTURE, value).apply()
+        set(value) { prefs.edit().putBoolean(KEY_PENDING_CAPTURE, value).commit() }
 
     var pendingCaptureSteps: Set<String>
         get() = prefs.getStringSet(KEY_PENDING_STEPS, emptySet()).orEmpty()
-        set(value) = prefs.edit().putStringSet(KEY_PENDING_STEPS, value).apply()
+        set(value) { prefs.edit().putStringSet(KEY_PENDING_STEPS, value.toSet()).commit() }
 
     var lastCaptureAt: Long
         get() = prefs.getLong(KEY_LAST_CAPTURE, 0L)
-        set(value) = prefs.edit().putLong(KEY_LAST_CAPTURE, value).apply()
+        set(value) { prefs.edit().putLong(KEY_LAST_CAPTURE, value).commit() }
+
+    /**
+     * Journal of the capture sequence currently running (plan + completed steps, encoded by
+     * CaptureService). Written with commit() before the sequence and after every saved step,
+     * so a process kill mid-sequence leaves exactly the remaining steps recoverable instead
+     * of losing them or re-capturing finished ones. Empty when no sequence is in flight.
+     */
+    var captureJournal: String
+        get() = prefs.getString(KEY_CAPTURE_JOURNAL, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_CAPTURE_JOURNAL, value).commit() }
 
     private companion object {
         const val KEY_SMS_SECRET = "sms_secret"
@@ -280,5 +295,6 @@ class VigilSettings(context: Context) {
         const val KEY_LAST_CAPTURE = "last_capture_at"
         const val KEY_PENDING_CAPTURE = "pending_capture"
         const val KEY_PENDING_STEPS = "pending_capture_steps"
+        const val KEY_CAPTURE_JOURNAL = "capture_journal"
     }
 }

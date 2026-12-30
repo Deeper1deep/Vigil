@@ -9,9 +9,12 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
+import com.deeper.vigil.capture.CaptureService
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.evidence.EvidenceDeliveryState
+import com.deeper.vigil.evidence.EvidenceStore
 import com.deeper.vigil.notify.AlertDispatcher
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,7 +50,7 @@ object Diagnostics {
         }.getOrDefault(false)
         val battery = context.getSystemService(BatteryManager::class.java)
             ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-        val last = EventLog(context).list().firstOrNull()
+        val last = runCatching { EventLog(context).list().firstOrNull() }.getOrNull()
         val lastError = last?.let {
             "${it.title} — ${format(it.at)}"
         } ?: "مفيش"
@@ -83,6 +86,10 @@ object Diagnostics {
             })
             appendLine("مرات إعادة التشغيل: ${settings.serviceRestarts}")
             appendLine("آخر تشغيل للخدمة: " + if (settings.serviceStartedAt == 0L) "لسه ماشتغلتش" else format(settings.serviceStartedAt))
+            appendLine("تصوير الأدلة: ${captureStatusText(context)}")
+            appendLine(
+                "أدلة معلقة: " + (pendingEvidenceCount(context)?.toString() ?: "مش معروف")
+            )
             appendLine("كود القفل: ${mark(settings.hasLockCode)}")
             appendLine("كود المسح: ${mark(settings.hasWipeCode)}")
             appendLine("الإيميل: ${mark(settings.emailConfigured)}")
@@ -90,6 +97,21 @@ object Diagnostics {
             appendLine("آخر حدث: $lastError")
         }.trim()
     }
+
+    /** Honest capture state: feature off, armed and ready, or on but not armed. */
+    fun captureStatusText(context: Context): String {
+        val settings = VigilSettings(context)
+        return when {
+            !settings.dualCameraEvidenceEnabled -> "❌ مقفول من الإعدادات"
+            CaptureService.isArmed() -> "✅ مفعّل وجاهز"
+            else -> "⚠️ مفعّل بس مش جاهز — افتح التطبيق مرة عشان يتجهز"
+        }
+    }
+
+    /** Evidence not yet delivered to every destination; null when the store cannot be read. */
+    fun pendingEvidenceCount(context: Context): Int? = runCatching {
+        EvidenceStore(context).list().count { it.state != EvidenceDeliveryState.DELIVERED }
+    }.getOrNull()
 
     private fun format(at: Long) =
         SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(at))

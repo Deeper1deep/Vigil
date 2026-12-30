@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.ServiceMode
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.data.TrustedContacts
+import com.deeper.vigil.security.CodePolicy
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.Diagnostics
 import com.deeper.vigil.security.LauncherControl
@@ -97,7 +98,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
-                    supportingText = { Text("من 4 لـ 8 أرقام", color = VigilColors.TextTertiary) },
+                    supportingText = { Text("من 4 لـ 8 أرقام — بلاش متسلسل أو مكرر زي 1234 أو 1111", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
@@ -113,7 +114,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     visualTransformation = PasswordVisualTransformation(),
-                    supportingText = { Text("المسح عن بعد بيطلب الكود دا، مش كود القفل", color = VigilColors.TextTertiary) },
+                    supportingText = { Text("المسح عن بعد بيطلب الكود دا، مش كود القفل — ولازم يكون مختلف عنه", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(10.dp))
@@ -281,6 +282,25 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                         error = "كود القفل لازم يكون من 4 لـ 8 أرقام."
                     } else if (wipeCode.isNotBlank() && wipeCode.length !in 4..8) {
                         error = "كود المسح لازم يكون من 4 لـ 8 أرقام."
+                    } else if (lockCode.isNotBlank() && CodePolicy.isTrivial(lockCode)) {
+                        // Set/change only: a code chosen before this rule keeps working.
+                        error = "كود القفل سهل التخمين (زي 1234 أو 1111). اختار كود أصعب شوية."
+                    } else if (wipeCode.isNotBlank() && CodePolicy.isTrivial(wipeCode)) {
+                        error = "كود المسح سهل التخمين (زي 1234 أو 1111). اختار كود أصعب شوية."
+                    } else if (lockCode.isNotBlank() && wipeCode.isNotBlank() &&
+                        CodePolicy.rejection(wipeCode, otherCode = lockCode) ==
+                        CodePolicy.Rejection.SAME_AS_OTHER_CODE
+                    ) {
+                        // Whoever learns the lock code must not thereby know the wipe code.
+                        error = "كود المسح لازم يكون مختلف عن كود القفل. اختار كود تاني للمسح."
+                    } else if (wipeCode.isNotBlank() && lockCode.isBlank() && settings.hasLockCode &&
+                        SecretHash.verify(wipeCode, settings.lockCodeHash)
+                    ) {
+                        error = "كود المسح لازم يكون مختلف عن كود القفل. اختار كود تاني للمسح."
+                    } else if (lockCode.isNotBlank() && wipeCode.isBlank() && settings.hasWipeCode &&
+                        SecretHash.verify(lockCode, settings.wipeCodeHash)
+                    ) {
+                        error = "كود القفل لازم يكون مختلف عن كود المسح. اختار كود تاني للقفل."
                     } else {
                     if (lockCode.isNotBlank()) {
                         settings.lockCodeHash = SecretHash.hash(lockCode)

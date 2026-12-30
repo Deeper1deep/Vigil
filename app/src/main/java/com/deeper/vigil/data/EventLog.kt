@@ -22,14 +22,18 @@ class EventLog(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("vigil_log", Context.MODE_PRIVATE)
 
-    /** Best-effort logging for security callbacks: corruption must not block protection actions. */
-    fun tryAdd(entry: LogEntry): Boolean = runCatching { add(entry) }.isSuccess
+    /**
+     * Best-effort logging for security callbacks: corruption must not block protection actions.
+     * [coalesceKey] lets a caller mark an entry as unauthenticated noise explicitly; known
+     * rejection titles are coalesced even without it, so existing callers are covered.
+     */
+    fun tryAdd(entry: LogEntry, coalesceKey: String? = null): Boolean =
+        runCatching { add(entry, coalesceKey) }.isSuccess
 
-    fun add(entry: LogEntry) = synchronized(LOCK) {
+    fun add(entry: LogEntry, coalesceKey: String? = null) = synchronized(LOCK) {
         validate(entry)
-        val items = list().toMutableList()
-        items.add(0, entry)
-        save(items.take(MAX_ENTRIES))
+        val merged = EventLogPolicy.merge(list(), entry, coalesceKey)
+        save(EventLogPolicy.trim(merged, MAX_ENTRIES))
     }
 
     fun list(): List<LogEntry> = synchronized(LOCK) {
@@ -107,5 +111,77 @@ class EventLog(context: Context) {
         const val MAX_TITLE_LENGTH = 160
         const val MAX_DETAIL_LENGTH = 4096
         const val MAX_ACTOR_LENGTH = 254
+    }
+}
+
+/**
+ * Pure coalesce/trim rules for [EventLog], kept Android-free so they are unit-testable.
+ *
+ * Unauthenticated rejection entries (strangers probing the bot/SMS commands) are coalesced
+ * per title+actor inside a window and are always evicted before authenticated/security
+ * entries when trimming, so a rejection flood can never push real events out of the log.
+ */
+internal object EventLogPolicy {
+
+    const val COALESCE_WINDOW_MS = 10 * 60_000L
+    private const val MAX_DETAIL_LENGTH = 4096
+
+    /** Titles written for refused unauthenticated commands (TelegramBot / SmsCommandReceiver). */
+    private val REJECTION_TITLES = setOf(
+        "أمر من شات مش خاص",
+        "البوت مستني ربط المالك",
+        "أمر من رقم مش موثوق",
+        "رسالة أمر من رقم مش معروف",
+        "رسالة أمر خارج نافذة الصلاحية",
+        "رسالة أمر بسر غلط",
+        "رسالة أمر مكررة",
+    )
+
+    private val COUNT_SUFFIX = Regex(""" \(اتكرر (\d+) مرة\)$""")
+
+    fun isUnauthenticatedRejection(title: String): Boolean = title in REJECTION_TITLES
+
+    /**
+     * Inserts [entry] newest-first, or folds it into a recent identical rejection entry
+     * (same title and actor, or same explicit [coalesceKey]) bumping its repeat count.
+     */
+    fun merge(
+        existing: List<LogEntry>,
+        entry: LogEntry,
+        coalesceKey: String? = null,
+    ): List<LogEntry> {
+        val coalescable = coalesceKey != null || isUnauthenticatedRejection(entry.title)
+        if (!coalescable) return listOf(entry) + existing
+        val index = existing.indexOfFirst { candidate ->
+            candidate.title == entry.title &&
+                candidate.actor == entry.actor &&
+                entry.at - candidate.at in 0..COALESCE_WINDOW_MS
+        }
+        if (index < 0) return listOf(entry) + existing
+        val previous = existing[index]
+        val previousCount = COUNT_SUFFIX.find(previous.detail)
+            ?.groupValues?.get(1)?.toIntOrNull() ?: 1
+        val baseDetail = COUNT_SUFFIX.replace(previous.detail, "")
+        val suffix = " (اتكرر ${previousCount + 1} مرة)"
+        val merged = previous.copy(
+            at = entry.at,
+            detail = baseDetail.take(MAX_DETAIL_LENGTH - suffix.length) + suffix,
+        )
+        return listOf(merged) + existing.filterIndexed { i, _ -> i != index }
+    }
+
+    /**
+     * Caps [entries] (newest first) at [max], evicting the oldest unauthenticated rejection
+     * entries first. Authenticated/security entries are only dropped when they alone exceed
+     * the cap, oldest first.
+     */
+    fun trim(entries: List<LogEntry>, max: Int): List<LogEntry> {
+        if (entries.size <= max) return entries
+        val result = entries.toMutableList()
+        while (result.size > max) {
+            val evict = result.indexOfLast { isUnauthenticatedRejection(it.title) }
+            result.removeAt(if (evict >= 0) evict else result.lastIndex)
+        }
+        return result
     }
 }

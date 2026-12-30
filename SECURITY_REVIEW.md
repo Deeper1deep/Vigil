@@ -77,3 +77,10 @@ This document records verified code changes and remaining work. It is not a clai
 - Evidence source metadata records the capture step (front/rear + media type) alongside the existing event ID, timestamp, encrypted file, and location metadata. Email and Telegram captions show an Arabic label and formatted time; raw epoch, record UUID, and English source names are not sent to the owner.
 - Android camera/microphone privacy indicators and the foreground-service notification remain system-managed. The app does not attempt to hide either.
 - **Not yet validated:** physical-device concurrent-camera capability, simultaneous capture, Android 14+ background camera start behavior, camera interruption/stop behavior, real Telegram photo/video upload, and real SMTP delivery. Do not treat this branch as production-ready until the release checklist gates pass.
+
+## Audit fixes (1.0.13)
+
+- Dead Mode verifies only at full code length with masked input and shares the persisted app-lock lockout; hard lockout raises an owner alert. Newly set codes reject trivial sequences/repeats and wipe code must differ from lock code (existing codes unaffected).
+- Sensitive notifications use VISIBILITY_SECRET; MainActivity is FLAG_SECURE throughout. Capture temp files live in no-backup storage with a stale sweep.
+- Evidence email is owner-only; trusted contacts get non-evidence alerts only. Unauthenticated rejection log entries coalesce and cannot evict security entries.
+- Alert gate exempts critical security alerts and live-location from the rate budget; critical alerts queue instead of dropping. SMTP transient codes (421/450/451/452/503/552) no longer permanently fail evidence; one rejected recipient no longer kills the message for the rest.

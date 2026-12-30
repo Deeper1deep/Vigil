@@ -36,3 +36,6 @@ Never commit keystores, passwords, bot tokens, SMTP credentials, or the full fin
 - [ ] Reboot, do not open Vigil, enter the PIN/password wrong twice, and verify the steps queue with a tap-to-capture notification; then open Vigil once and verify it re-arms (and runs any pending steps).
 - [ ] Verify the armed notification Stop action disarms and no capture runs on later failed attempts until the feature is re-armed from the app.
 - [ ] Validate sequential front/rear photo and 10-second video capture on representative physical hardware; this branch intentionally does not claim simultaneous front/rear capture.
+- [ ] 1.0.13: verify Dead Mode masked entry + lockout after 5 wrong codes, correct code works after delay; trivial PIN rejected at set; wipe code equal to lock code rejected.
+- [ ] 1.0.13: verify evidence email arrives only at the owner alert address, not trusted contacts; front photo reaches Telegram before the sequence ends; grouped email still arrives once with all files.
+- [ ] 1.0.13: verify fresh install defaults to visible service mode; retry-failed button in log screen re-sends permanently failed evidence.

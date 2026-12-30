@@ -204,6 +204,8 @@ object CommandHandler {
                     ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
                 "الحالة:\nمدير الجهاز: ${if (isDeviceAdmin(context)) "مفعّل" else "مقفول"}\n" +
                     "الوضع الميت: ${if (settings.deadMode) "شغال" else "مقفول"}\n" +
+                    "تصوير الأدلة: ${Diagnostics.captureStatusText(context)}\n" +
+                    "أدلة معلقة: ${Diagnostics.pendingEvidenceCount(context)?.toString() ?: "مش معروف"}\n" +
                     "البطارية: $battery%"
             }
 

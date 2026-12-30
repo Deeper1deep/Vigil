@@ -25,11 +25,13 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,11 +41,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deeper.vigil.data.VigilSettings
+import com.deeper.vigil.notify.AlertDispatcher
+import com.deeper.vigil.security.LockoutPolicy
 import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.ui.clickableNoRipple
+import com.deeper.vigil.ui.formatTime
 import com.deeper.vigil.ui.theme.VigilColors
 
 /**
@@ -136,9 +143,24 @@ private fun DeadScreen(onExit: () -> Unit) {
 
     val context = LocalContext.current
     val settings = remember { VigilSettings(context) }
+    val codeHash = remember { settings.lockCodeHash }
+    val codeLength = remember { settings.lockCodeLength }
     var taps by remember { mutableIntStateOf(0) }
     var showCode by remember { mutableStateOf(false) }
     var code by remember { mutableStateOf("") }
+    // Same persisted counter and deadline as the lock screen: this is the same code, so
+    // switching screens must not buy extra tries, and a restart must not reset the count.
+    var lockedUntil by remember { mutableLongStateOf(settings.lockoutUntil) }
+    var message by remember {
+        mutableStateOf(
+            when {
+                codeHash.isEmpty() -> "الكود مش متظبط — ظبطه من الإعدادات"
+                LockoutPolicy.isLockedOut(lockedUntil, System.currentTimeMillis()) ->
+                    "إدخال الكود متوقف لحد ${formatTime(lockedUntil)}"
+                else -> ""
+            }
+        )
+    }
 
     Box(Modifier.fillMaxSize()) {
         // A plain lock icon that looks inert. Three taps open the code field; nothing on screen
@@ -173,13 +195,60 @@ private fun DeadScreen(onExit: () -> Unit) {
                 BasicTextField(
                     value = code,
                     onValueChange = { value ->
-                        code = value.filter { it.isDigit() }.take(8)
-                        if (SecretHash.verify(code, settings.lockCodeHash)) onExit()
+                        val now = System.currentTimeMillis()
+                        if (LockoutPolicy.isLockedOut(lockedUntil, now)) {
+                            // Paused: nothing typed here is checked, not even the right code,
+                            // until the deadline passes. The wait is capped, never permanent.
+                            code = ""
+                            message = "إدخال الكود متوقف لحد ${formatTime(lockedUntil)}"
+                        } else {
+                            code = value.filter { it.isDigit() }.take(codeLength)
+                            // Checked only at full length, masked: checking every keystroke
+                            // would tell a guesser the moment a prefix matched.
+                            if (code.length == codeLength && codeHash.isNotEmpty()) {
+                                if (SecretHash.verify(code, codeHash)) {
+                                    settings.lockAttempts = 0
+                                    settings.lockoutUntil = 0L
+                                    lockedUntil = 0L
+                                    onExit()
+                                } else {
+                                    val next = settings.lockAttempts + 1
+                                    settings.lockAttempts = next
+                                    code = ""
+                                    val until = LockoutPolicy.lockoutUntil(next, now)
+                                    if (until != null) {
+                                        settings.lockoutUntil = until
+                                        lockedUntil = until
+                                        message = "إدخال الكود متوقف لحد ${formatTime(until)}"
+                                        // Logged on the phone and sent to the owner, like a
+                                        // hard lock on the lock screen.
+                                        AlertDispatcher.dispatch(
+                                            context,
+                                            "محاولات فتح كتير في الوضع الميت",
+                                            "$next محاولات غلط على شاشة الوضع الميت. " +
+                                                "إدخال الكود متوقف لحد ${formatTime(until)}.",
+                                            "الوضع الميت",
+                                        )
+                                    } else {
+                                        message = "محاولة $next من ${LockoutPolicy.MAX_ATTEMPTS}"
+                                    }
+                                }
+                            }
+                        }
                     },
                     textStyle = TextStyle(color = Color(0xFFE9F0FA), fontSize = 22.sp),
                     cursorBrush = SolidColor(VigilColors.Primary),
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    singleLine = true,
                     modifier = Modifier.width(160.dp),
                 )
+                if (message.isNotEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    // Dim on purpose: enough for the owner to know why entry paused,
+                    // nothing that turns the decoy screen into instructions.
+                    Text(message, color = Color(0xFF5A6B80), style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
     }
