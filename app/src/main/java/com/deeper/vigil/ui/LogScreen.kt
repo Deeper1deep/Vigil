@@ -51,10 +51,15 @@ fun LogScreen() {
     val permanentlyFailedCount = remember(context, refreshToken, evidenceStatus) {
         runCatching {
             EvidenceStore(context).list().count { record ->
-                record.state != com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED &&
+                !record.quarantined &&
+                    record.state != com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED &&
                     record.permanentlyFailedTargets.isNotEmpty()
             }
         }.getOrDefault(0)
+    }
+    // H7 quarantine: damaged records that will never be retried.
+    val quarantinedCount = remember(context, refreshToken, evidenceStatus) {
+        runCatching { EvidenceStore.quarantinedCount(context) }.getOrDefault(0)
     }
 
     val evidencePicker = rememberLauncherForActivityResult(
@@ -172,7 +177,8 @@ fun LogScreen() {
                                         com.deeper.vigil.evidence.EvidenceDeliveryScheduler
                                             .enqueueNow(context)
                                         val remaining = store.list().count { record ->
-                                            record.state !=
+                                            !record.quarantined &&
+                                                record.state !=
                                                 com.deeper.vigil.evidence.EvidenceDeliveryState.DELIVERED &&
                                                 record.permanentlyFailedTargets.isNotEmpty()
                                         }
@@ -200,6 +206,41 @@ fun LogScreen() {
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("إعادة إرسال الأدلة الفاشلة")
+                    }
+                }
+                if (quarantinedCount > 0) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "أدلة محجورة: $quarantinedCount. دي ملفات تالفة فشل فك تشفيرها، " +
+                            "فمش هيتعاد إرسالها ومش بتعطّل باقي الأدلة. " +
+                            "لو مش محتاجها، امسحها من هنا.",
+                        color = VigilColors.Warn,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            if (!evidenceBusy) {
+                                evidenceBusy = true
+                                Thread({
+                                    val message = runCatching {
+                                        val deleted = EvidenceStore.deleteQuarantined(context)
+                                        "اتمسح $deleted دليل محجور."
+                                    }.getOrElse {
+                                        "تعذر مسح الأدلة المحجورة: ${it.message ?: "خطأ غير معروف"}"
+                                    }
+                                    Handler(Looper.getMainLooper()).post {
+                                        evidenceStatus = message
+                                        evidenceBusy = false
+                                        refreshToken++
+                                    }
+                                }, "vigil-evidence-quarantine-delete").start()
+                            }
+                        },
+                        enabled = !evidenceBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("مسح الأدلة المحجورة")
                     }
                 }
             }

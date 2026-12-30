@@ -103,10 +103,52 @@ data class EvidenceRecord(
     val deliveredTargets: Set<String> = emptySet(),
     val permanentlyFailedTargets: Set<String> = emptySet(),
     val location: String = "",
+    /**
+     * H7 quarantine: the stored file failed decrypt/parse, so it will never
+     * become deliverable by retrying. Quarantined records are excluded from
+     * delivery and from every retry/recovery path, stay visible via
+     * [EvidenceStore.quarantinedCount], and leave only when the owner
+     * deletes them. Other records are unaffected.
+     */
+    val quarantined: Boolean = false,
 )
 
+/** The stored evidence file itself is damaged/altered; retrying cannot fix it. */
+class EvidenceCorruptException(message: String, cause: Throwable? = null) :
+    IOException(message, cause)
+
+private val CORRUPT_EVIDENCE_MESSAGES = setOf(
+    "Unknown evidence file format",
+    "Unsupported evidence file version",
+    "Invalid evidence file IV length",
+    "Evidence file header is incomplete",
+    "Evidence file IV is incomplete",
+    "Evidence file version is missing",
+    "Evidence file IV length is missing",
+    "Evidence file exceeds size limit",
+    "Evidence authentication failed; file may be damaged or altered",
+)
+
+/**
+ * True only for failures that prove the stored bytes are bad (bad header,
+ * GCM authentication, size mismatch). Transient problems — disk full while
+ * staging, rename failures, keystore temporarily unavailable — stay
+ * retryable and must never quarantine good evidence.
+ */
+internal fun isCorruptEvidenceError(error: Throwable): Boolean {
+    var current: Throwable? = error
+    while (current != null) {
+        if (current is EvidenceCorruptException) return true
+        if (current is javax.crypto.AEADBadTagException) return true
+        if (current.message in CORRUPT_EVIDENCE_MESSAGES) return true
+        current = current.cause
+    }
+    return false
+}
+
 internal fun hasUnresolvedDeliveryTarget(record: EvidenceRecord, targets: Set<String>): Boolean =
-    record.state != EvidenceDeliveryState.DELIVERED && targets.any { target ->
+    !record.quarantined &&
+        record.state != EvidenceDeliveryState.DELIVERED && targets.any { target ->
         target !in record.deliveredTargets && target !in record.permanentlyFailedTargets
     }
 
@@ -133,7 +175,7 @@ internal fun selectDeliveredEvictions(
     if (fits()) return emptyList()
     val evictions = mutableListOf<EvidenceRecord>()
     val deliveredOldestFirst = records
-        .filter { it.state == EvidenceDeliveryState.DELIVERED }
+        .filter { it.state == EvidenceDeliveryState.DELIVERED && !it.quarantined }
         .sortedBy { it.createdAt }
     for (candidate in deliveredOldestFirst) {
         evictions.add(candidate)
@@ -146,7 +188,7 @@ internal fun selectDeliveredEvictions(
 
 /** Manual recovery: forget every permanent failure so the record retries. */
 internal fun clearPermanentFailures(record: EvidenceRecord): EvidenceRecord =
-    if (record.permanentlyFailedTargets.isEmpty()) {
+    if (record.quarantined || record.permanentlyFailedTargets.isEmpty()) {
         record
     } else {
         record.copy(
@@ -175,7 +217,7 @@ internal fun reconcileRecordTargets(
     record: EvidenceRecord,
     currentTargets: Set<String>,
 ): EvidenceRecord {
-    if (currentTargets.isEmpty()) return record
+    if (record.quarantined || currentTargets.isEmpty()) return record
     val keptPermanent = record.permanentlyFailedTargets.intersect(currentTargets)
     var delivered = record.deliveredTargets
     for (target in currentTargets) {
@@ -396,7 +438,9 @@ class EvidenceStore(context: Context) {
             throw IOException("Unable to remove legacy plaintext evidence copy")
         }
         if (!encryptedFile.isFile || encryptedFile.length() > MAX_FILE_BYTES + ENCRYPTION_OVERHEAD_BYTES) {
-            throw IOException("Encrypted evidence file is missing or exceeds its size limit")
+            throw EvidenceCorruptException(
+                "Encrypted evidence file is missing or exceeds its size limit"
+            )
         }
 
         // Decrypt into a staging file first: GCM may emit plaintext before
@@ -411,7 +455,9 @@ class EvidenceStore(context: Context) {
                 }
             }
             if (decryptedSize != encryptedRecord.sizeBytes) {
-                throw IOException("Evidence size does not match its authenticated metadata")
+                throw EvidenceCorruptException(
+                    "Evidence size does not match its authenticated metadata"
+                )
             }
             if (!staging.renameTo(deliveryFile)) {
                 throw IOException("Unable to publish authenticated evidence file")
@@ -423,6 +469,12 @@ class EvidenceStore(context: Context) {
             }
             if (deliveryFile.exists() && !deliveryFile.delete()) {
                 error.addSuppressed(IOException("Unable to remove unpublished delivery file"))
+            }
+            if (isCorruptEvidenceError(error)) {
+                throw if (error is EvidenceCorruptException) error
+                else EvidenceCorruptException(
+                    error.message ?: "Evidence file is damaged or altered", error
+                )
             }
             if (error is IOException) throw error
             throw IOException("Unable to decrypt evidence file", error)
@@ -450,7 +502,7 @@ class EvidenceStore(context: Context) {
     @Throws(IOException::class)
     private fun migrateLegacyFile(record: EvidenceRecord, legacyFile: File): EvidenceRecord {
         if (legacyFile.length() != record.sizeBytes || legacyFile.length() > MAX_FILE_BYTES) {
-            throw IOException("Legacy evidence file is missing or changed")
+            throw EvidenceCorruptException("Legacy evidence file is missing or changed")
         }
         val encryptedName = "${record.id}.${record.mediaType.extension}.enc"
         val encryptedFile = File(directory, encryptedName)
@@ -459,7 +511,7 @@ class EvidenceStore(context: Context) {
             FileInputStream(legacyFile).buffered().use { input ->
                 temporary.outputStream().buffered().use { output ->
                     val encryptedSize = crypto.encrypt(input, output, MAX_FILE_BYTES, evidenceAad(record.id, record.eventId, record.mediaType))
-                    if (encryptedSize != record.sizeBytes) throw IOException("Legacy evidence size changed during migration")
+                    if (encryptedSize != record.sizeBytes) throw EvidenceCorruptException("Legacy evidence size changed during migration")
                 }
             }
             if (encryptedFile.exists() && !encryptedFile.delete()) {
@@ -489,6 +541,7 @@ class EvidenceStore(context: Context) {
     fun clearPermanentEmailFailures(): Boolean = synchronized(INDEX_LOCK) {
         val records = readRecords()
         val updated = records.map { record ->
+            if (record.quarantined) return@map record
             val kept = record.permanentlyFailedTargets.filterNot { it.startsWith("email:") }.toSet()
             if (kept == record.permanentlyFailedTargets) record
             else record.copy(
@@ -573,6 +626,45 @@ class EvidenceStore(context: Context) {
         )
     } }
 
+    /**
+     * H7: move a record whose file failed decrypt/parse into quarantine.
+     * It is never retried, never blocks other records, and its delivery
+     * bookkeeping (delivered/permanently-failed targets) is left untouched.
+     */
+    fun markQuarantined(id: String, error: String): Boolean =
+        synchronized(INDEX_LOCK) {
+            update(id, allowQuarantined = true) {
+                it.copy(quarantined = true, lastError = error.take(MAX_ERROR_LENGTH))
+            }
+        }
+
+    fun quarantinedCount(): Int = synchronized(INDEX_LOCK) {
+        readRecords().count { it.quarantined }
+    }
+
+    /** Owner-requested removal of every quarantined record and its file. */
+    fun deleteQuarantined(): Int {
+        synchronized(INDEX_LOCK) {
+            val records = readRecords()
+            val quarantined = records.filter { it.quarantined }
+            if (quarantined.isEmpty()) return 0
+            // Persist the removal first, exactly like delete(): if the commit
+            // fails, files and index stay consistent and nothing is lost.
+            saveRecords(records.filterNot { it.quarantined })
+            quarantined.forEach { record ->
+                runCatching { secureStore.remove(locationKey(record.id)) }
+                val storedName = File(record.fileName).name
+                if (storedName == record.fileName) {
+                    File(directory, storedName).delete()
+                    if (storedName.endsWith(".enc")) {
+                        File(directory, storedName.removeSuffix(".enc")).delete()
+                    }
+                }
+            }
+            return quarantined.size
+        }
+    }
+
     fun delete(id: String): Boolean {
         synchronized(INDEX_LOCK) {
         val records = readRecords()
@@ -639,11 +731,15 @@ class EvidenceStore(context: Context) {
     private fun evidenceAad(id: String, eventId: String, mediaType: EvidenceMediaType): ByteArray =
         "$id|$eventId|${mediaType.name}".toByteArray(Charsets.UTF_8)
 
-    private fun update(id: String, transform: (EvidenceRecord) -> EvidenceRecord): Boolean {
+    private fun update(
+        id: String,
+        allowQuarantined: Boolean = false,
+        transform: (EvidenceRecord) -> EvidenceRecord,
+    ): Boolean {
         val records = readRecords()
         var found = false
         val updated = records.map {
-            if (it.id == id) {
+            if (it.id == id && (allowQuarantined || !it.quarantined)) {
                 found = true
                 transform(it)
             } else it
@@ -709,6 +805,7 @@ class EvidenceStore(context: Context) {
                                     }
                                 }
                             } ?: emptySet(),
+                            quarantined = item.optBoolean("quarantined", false),
                         )
                     )
                 }
@@ -740,6 +837,7 @@ class EvidenceStore(context: Context) {
                     .put("permanentlyFailedTargets", JSONArray().apply {
                         record.permanentlyFailedTargets.forEach(::put)
                     })
+                    .put("quarantined", record.quarantined)
             )
         }
         check(prefs.edit().putString(KEY_RECORDS, array.toString()).commit()) {
@@ -748,6 +846,14 @@ class EvidenceStore(context: Context) {
     }
 
     companion object {
+        /** How many records are quarantined (damaged, never retried). */
+        fun quarantinedCount(context: Context): Int =
+            EvidenceStore(context).quarantinedCount()
+
+        /** Deletes every quarantined record + file; returns how many. */
+        fun deleteQuarantined(context: Context): Int =
+            EvidenceStore(context).deleteQuarantined()
+
         private val INDEX_LOCK = Any()
         const val MAX_FILE_BYTES = 50L * 1024 * 1024
         const val MAX_TOTAL_BYTES = 250L * 1024 * 1024

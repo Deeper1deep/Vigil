@@ -62,6 +62,16 @@ class CaptureService : Service() {
     @Volatile private var ownerStopRequested = false
     @Volatile private var captureTask: Future<*>? = null
 
+    /** One capture sequence waiting its turn; owner requests queue behind the active one. */
+    private data class CaptureRequest(
+        val force: Boolean,
+        val onlySteps: List<CapturePolicy.Step>?,
+        val retryAttempt: Int,
+        val source: String,
+    )
+
+    private val requestQueue = java.util.ArrayDeque<CaptureRequest>()
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
@@ -81,6 +91,7 @@ class CaptureService : Service() {
                 armed = false
                 stopRequested = true
                 ownerStopRequested = true
+                synchronized(requestQueue) { requestQueue.clear() }
                 captureTask?.cancel(true)
                 settings.pendingCapture = false
                 settings.pendingCaptureSteps = emptySet()
@@ -137,6 +148,8 @@ class CaptureService : Service() {
         val force = intent?.getBooleanExtra(EXTRA_FORCE, false) == true
         val fullPlan = intent?.getBooleanExtra(EXTRA_FULL_PLAN, false) == true
         val retryAttempt = intent?.getIntExtra(EXTRA_RETRY, 0) ?: 0
+        val source = intent?.getStringExtra(EXTRA_SOURCE).orEmpty()
+        val queueIfRunning = intent?.getBooleanExtra(EXTRA_QUEUE_IF_RUNNING, false) == true
         val onlySteps = if (fullPlan) {
             null
         } else {
@@ -149,7 +162,17 @@ class CaptureService : Service() {
             settings.captureVideos,
             settings.captureAudio,
         )
-        if (running) return if (armed) START_STICKY else START_NOT_STICKY
+        if (running) {
+            // An explicit owner request (/photo, /video, /audio, /lost) waits its turn
+            // behind the active sequence instead of being dropped. Intruder/pending
+            // triggers keep the old drop behaviour: the running sequence (or the pending
+            // set it leaves behind) already covers them, and queueing them would record
+            // the same steps twice, past the cooldown.
+            if (queueIfRunning && settings.dualCameraEvidenceEnabled) {
+                submitCapture(force, onlySteps, retryAttempt, source)
+            }
+            return if (armed) START_STICKY else START_NOT_STICKY
+        }
         sweepStaleCaptureFiles(this)
         recoverJournal(this)
         if (!settings.dualCameraEvidenceEnabled) {
@@ -186,7 +209,7 @@ class CaptureService : Service() {
         // A duplicate start must never undo a Stop request for the active task.
         stopRequested = false
         ownerStopRequested = false
-        submitCapture(force, onlySteps, retryAttempt)
+        submitCapture(force, onlySteps, retryAttempt, source)
         return if (armed) START_STICKY else START_NOT_STICKY
     }
 
@@ -197,24 +220,51 @@ class CaptureService : Service() {
             microphone = hasPermission(Manifest.permission.RECORD_AUDIO),
         )
 
+    /**
+     * Enqueues one sequence and, if none is executing, starts the drain loop on the single
+     * executor thread. Sequences therefore never overlap: an owner request that arrives
+     * mid-sequence runs right after it, with its own journal and evidence event.
+     */
     private fun submitCapture(
         force: Boolean,
         onlySteps: List<CapturePolicy.Step>?,
         retryAttempt: Int,
+        source: String = "",
     ) {
-        if (running) return
-        running = true
-        captureActive = true
+        synchronized(requestQueue) {
+            if (requestQueue.size >= MAX_QUEUED_REQUESTS) {
+                log("طلب تصوير اترفض", "طابور التصوير مليان ($MAX_QUEUED_REQUESTS طلبات مستنية)")
+                return
+            }
+            requestQueue.addLast(CaptureRequest(force, onlySteps, retryAttempt, source))
+            if (running) return
+            running = true
+            captureActive = true
+        }
         captureTask = executor.submit {
             try {
-                runCapture(force, onlySteps, retryAttempt)
+                while (true) {
+                    val request = synchronized(requestQueue) {
+                        val next = requestQueue.pollFirst()
+                        if (next == null) running = false
+                        next
+                    } ?: break
+                    runCapture(request.force, request.onlySteps, request.retryAttempt, request.source)
+                    if (stopRequested) {
+                        // Owner Stop (or destroy) ends the whole queue, not just this
+                        // sequence: queued requests must not resurrect behind their back.
+                        synchronized(requestQueue) { requestQueue.clear() }
+                        break
+                    }
+                }
             } finally {
-                running = false
-                captureActive = false
-                if (armed && VigilSettings(this).dualCameraEvidenceEnabled) {
+                synchronized(requestQueue) {
+                    if (!running) captureActive = false
+                }
+                if (!running && armed && VigilSettings(this).dualCameraEvidenceEnabled) {
                     // Stay armed for the next trigger; only the notification text changes.
                     updateNotification(capturing = false)
-                } else {
+                } else if (!running) {
                     armed = false
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
@@ -294,6 +344,7 @@ class CaptureService : Service() {
         force: Boolean,
         onlySteps: List<CapturePolicy.Step>? = null,
         retryAttempt: Int = 0,
+        source: String = "",
     ) {
         val settings = VigilSettings(this)
         val now = System.currentTimeMillis()
@@ -301,7 +352,11 @@ class CaptureService : Service() {
             log("التصوير في فترة تهدئة", "اتسجلت أدلة من قريب؛ المحاولة دي اتخطت")
             return
         }
-        if (!settings.dualCameraEvidenceEnabled) return
+        if (!settings.dualCameraEvidenceEnabled) {
+            if (source.isNotEmpty()) log("طلب تصوير اتلغى", "تصوير الأدلة اتقفل من الإعدادات قبل ما الطلب يتنفذ: $source")
+            return
+        }
+        if (source.isNotEmpty()) log("بدأ تسجيل بأمر المالك", source)
         val requested = onlySteps ?: CapturePolicy.plan(
             settings.capturePhotos,
             settings.captureVideos,
@@ -398,11 +453,17 @@ class CaptureService : Service() {
                 val retrySteps = CapturePolicy.orderedSteps(failed.map { it.name })
                 Handler(Looper.getMainLooper()).postDelayed(
                     {
-                        if (armed && VigilSettings(this).dualCameraEvidenceEnabled) {
+                        if (armed && !ownerStopRequested &&
+                            VigilSettings(this).dualCameraEvidenceEnabled
+                        ) {
                             stopRequested = false
-                            ownerStopRequested = false
                             updateNotification(capturing = true)
-                            submitCapture(force = true, onlySteps = retrySteps, retryAttempt = 1)
+                            submitCapture(
+                                force = true,
+                                onlySteps = retrySteps,
+                                retryAttempt = 1,
+                                source = "إعادة محاولة خطوات فشلت",
+                            )
                         }
                     },
                     RETRY_DELAY_MS,
@@ -697,6 +758,9 @@ class CaptureService : Service() {
         private const val EXTRA_FULL_PLAN = "full_plan"
         private const val EXTRA_RETRY = "retry"
         private const val EXTRA_STEPS = "steps"
+        private const val EXTRA_SOURCE = "source"
+        private const val EXTRA_QUEUE_IF_RUNNING = "queue_if_running"
+        private const val MAX_QUEUED_REQUESTS = 8
         private const val RETRY_DELAY_MS = 15_000L
         private const val STALE_TEMP_MS = 30 * 60_000L
 
@@ -761,6 +825,105 @@ class CaptureService : Service() {
 
         /** True while the visible camera|microphone service is promoted and idle-ready. */
         fun isArmed(): Boolean = armed
+
+        /** True while a capture sequence is executing (owner requests queue behind it). */
+        fun isCapturing(): Boolean = captureActive
+
+        enum class RequestStatus {
+            /** Armed and idle: the sequence was handed to the running service. */
+            STARTED,
+
+            /** Armed but busy: queued behind the active sequence, runs right after it. */
+            QUEUED_BEHIND_ACTIVE,
+
+            /** Not armed: steps persisted as pending with a tap-to-capture notification. */
+            QUEUED_TAP_TO_CAPTURE,
+
+            /** No requested step can run with the permissions currently granted. */
+            NO_PERMISSION,
+
+            /** The owner has camera evidence switched off in settings. */
+            FEATURE_DISABLED,
+        }
+
+        data class RequestResult(
+            val status: RequestStatus,
+            /** Steps that will run (permission-filtered, spec order). */
+            val steps: List<CapturePolicy.Step>,
+            /** Requested steps dropped for a missing permission. */
+            val droppedSteps: List<CapturePolicy.Step>,
+        )
+
+        /**
+         * Explicit owner capture request (/photo, /video, /audio, /lost front photo).
+         *
+         * Bypasses the intruder cooldown ([EXTRA_FORCE]) and the per-type settings
+         * toggles — the owner asked for exactly [steps] — but never the arming model:
+         * armed, the intent is delivered to the already-foreground service and queues
+         * behind any active sequence; not armed, the steps join the pending set and a
+         * tap-to-capture notification is posted, because Android 14+ refuses to create
+         * a camera/microphone foreground service from a background command. Evidence
+         * flows through the same journal/EvidenceStore/delivery pipeline as an intruder
+         * sequence. [source] is only a log label (who asked), never a credential.
+         */
+        fun requestCapture(
+            context: Context,
+            steps: List<CapturePolicy.Step>,
+            source: String,
+        ): RequestResult {
+            recoverJournal(context)
+            val settings = VigilSettings(context)
+            val ordered = CapturePolicy.orderedSteps(steps.map { it.name })
+            if (!settings.dualCameraEvidenceEnabled) {
+                return RequestResult(RequestStatus.FEATURE_DISABLED, emptyList(), ordered)
+            }
+            val runnable = CapturePolicy.runnableSteps(
+                ordered,
+                camera = hasCameraPermission(context),
+                microphone = hasMicrophonePermission(context),
+            )
+            val dropped = ordered - runnable.toSet()
+            if (runnable.isEmpty()) {
+                return RequestResult(RequestStatus.NO_PERMISSION, emptyList(), dropped)
+            }
+            if (!armed) {
+                // Union with any intruder steps already pending: an owner request must
+                // never erase evidence steps that were waiting for the same tap.
+                val union = CapturePolicy.orderedSteps(
+                    settings.pendingCaptureSteps + runnable.map { it.name }
+                )
+                queuePendingCapture(context, settings, union)
+                return RequestResult(RequestStatus.QUEUED_TAP_TO_CAPTURE, runnable, dropped)
+            }
+            val wasCapturing = captureActive
+            val intent = Intent(context, CaptureService::class.java)
+                .setAction(ACTION_CAPTURE)
+                .putExtra(EXTRA_FORCE, true)
+                .putExtra(EXTRA_QUEUE_IF_RUNNING, true)
+                .putExtra(EXTRA_SOURCE, source)
+                .putStringArrayListExtra(EXTRA_STEPS, ArrayList(runnable.map { it.name }))
+            val delivered = runCatching {
+                // Delivering to an already-foreground service is allowed from the
+                // background; creating one here is what Android refuses.
+                context.startService(intent)
+                true
+            }.recoverCatching {
+                ContextCompat.startForegroundService(context, intent)
+                true
+            }.getOrDefault(false)
+            if (!delivered) {
+                val union = CapturePolicy.orderedSteps(
+                    settings.pendingCaptureSteps + runnable.map { it.name }
+                )
+                queuePendingCapture(context, settings, union)
+                return RequestResult(RequestStatus.QUEUED_TAP_TO_CAPTURE, runnable, dropped)
+            }
+            return RequestResult(
+                if (wasCapturing) RequestStatus.QUEUED_BEHIND_ACTIVE else RequestStatus.STARTED,
+                runnable,
+                dropped,
+            )
+        }
 
         fun hasCameraPermission(context: Context): Boolean =
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==

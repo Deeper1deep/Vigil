@@ -25,14 +25,21 @@ object LocationHelper {
         return LocationAccessPolicy.evaluate(hasPermission, hasProvider)
     }
 
+    /**
+     * The newest position any provider already has. The fix is also added to the encrypted
+     * [LocationHistory] with its real timestamp (deduplicated there), so repeated lookups of
+     * the same stale fix do not pile up or look fresh.
+     */
     @SuppressLint("MissingPermission")
     fun lastKnown(context: Context): Location? {
         if (accessState(context) == LocationAccessState.PERMISSION_DENIED) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
-        return providers.mapNotNull { provider ->
+        val fix = providers.mapNotNull { provider ->
             runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
         }.maxByOrNull { it.time }
+        fix?.let { recordFix(context, it, "last_known") }
+        return fix
     }
 
     /**
@@ -40,7 +47,7 @@ object LocationHelper {
      * provider ready or the permission is missing, so the caller can say which it was.
      */
     @SuppressLint("MissingPermission")
-    fun fresh(context: Context, timeoutMillis: Long = 12_000): Location? {
+    fun fresh(context: Context, timeoutMillis: Long = 12_000, source: String = "fresh"): Location? {
         if (accessState(context) != LocationAccessState.AVAILABLE) return null
         val manager = context.getSystemService(LocationManager::class.java) ?: return null
         val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
@@ -66,11 +73,29 @@ object LocationHelper {
             }.getOrDefault(false)
         }
         if (!registered) return null
-        return try {
+        val fix = try {
             runCatching { latch.await(timeoutMillis, java.util.concurrent.TimeUnit.MILLISECONDS) }
             result
         } finally {
             runCatching { manager.removeUpdates(listener) }
+        }
+        // A fix this flow already obtained goes into the encrypted history; no extra GPS.
+        fix?.let { recordFix(context, it, source) }
+        return fix
+    }
+
+    private fun recordFix(context: Context, location: Location, source: String) {
+        runCatching {
+            LocationHistory.recordEntry(
+                context,
+                LocationHistory.Entry(
+                    at = if (location.time > 0L) location.time else System.currentTimeMillis(),
+                    latitude = location.latitude,
+                    longitude = location.longitude,
+                    accuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
+                    source = source,
+                ),
+            )
         }
     }
 

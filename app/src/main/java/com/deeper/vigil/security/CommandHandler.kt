@@ -8,12 +8,16 @@ import android.os.BatteryManager
 import com.deeper.vigil.DeadModeActivity
 import android.content.IntentFilter
 import com.deeper.vigil.LockActivity
+import com.deeper.vigil.capture.CapturePolicy
+import com.deeper.vigil.capture.CaptureService
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.location.LiveLocation
 import com.deeper.vigil.location.LocationHelper
+import com.deeper.vigil.location.LocationHistory
 import com.deeper.vigil.notify.AlertDispatcher
 import com.deeper.vigil.notify.NetworkPanel
 import com.deeper.vigil.notify.RingState
+import com.deeper.vigil.notify.UpdateChecker
 import com.deeper.vigil.security.SecretHash
 
 /** Runs one command and returns what to send back. Every command is logged with who sent it. */
@@ -21,9 +25,10 @@ object CommandHandler {
 
     fun handle(context: Context, rawCommand: String, actor: String): String {
         val settings = VigilSettings(context)
-        val parts = rawCommand.trim().trimStart('/').split(" ").filter { it.isNotEmpty() }
-        val command = parts.firstOrNull()?.lowercase() ?: return "أمر فاضي."
-        val argument = parts.getOrNull(1)?.lowercase()
+        val parsed = CommandParser.parse(rawCommand) ?: return "أمر فاضي."
+        val parts = parsed.parts
+        val command = parsed.command
+        val argument = parsed.argument
 
         return when (command) {
             // Silence the noise from anywhere, without opening the app: /stop stops the ring and
@@ -209,13 +214,293 @@ object CommandHandler {
                     "البطارية: $battery%"
             }
 
+            "photo", "video", "audio" -> captureCommand(context, settings, command, actor)
+
+            "lost" -> lostCommand(context, settings, actor)
+
+            "msg" -> msgCommand(context, settings, parsed.rest, actor)
+
+            "history" -> {
+                val limit = argument?.toIntOrNull()?.coerceIn(1, 50) ?: 10
+                log(context, "طلب سجل الموقع", "آخر $limit نقطة، من $actor", actor)
+                runCatching { LocationHistory.formatForOwner(context, limit) }
+                    .getOrElse { "ماعرفتش أقرا سجل الموقع دلوقتي." }
+                    .ifBlank { "مفيش سجل موقع لسه." }
+            }
+
+            "update" -> {
+                // Blocking network call. Every caller of handle() is off the main
+                // thread (Telegram poller, scheduled-poll thread, SMS worker), so this
+                // can wait for the answer instead of replying twice.
+                log(context, "طلب فحص تحديث", "من $actor", actor)
+                runCatching { UpdateChecker.checkNow(context) }
+                    .getOrElse { "ماعرفتش أفحص التحديثات دلوقتي. اتأكد إن التليفون متصل بالإنترنت وجرّب تاني." }
+                    .ifBlank { "مفيش رد من فحص التحديثات." }
+            }
+
+            "version" -> {
+                log(context, "طلب الإصدار", "من $actor", actor)
+                val info = runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0)
+                }.getOrNull()
+                val version = info?.versionName ?: "مش معروف"
+                @Suppress("DEPRECATION")
+                val code = info?.let {
+                    if (android.os.Build.VERSION.SDK_INT >= 28) it.longVersionCode
+                    else it.versionCode.toLong()
+                }
+                "إصدار Vigil: $version" + (code?.let { " ($it)" } ?: "") + "\n" +
+                    "تصوير الأدلة: ${Diagnostics.captureStatusText(context)}\n" +
+                    "بيسجل دلوقتي: ${if (CaptureService.isCapturing()) "أيوه" else "لا"}\n" +
+                    "خطوات تصوير معلقة: ${settings.pendingCaptureSteps.size}\n" +
+                    "أدلة معلقة: ${Diagnostics.pendingEvidenceCount(context)?.toString() ?: "مش معروف"}"
+            }
+
+            "help", "start" -> HELP_TEXT
+
             else -> {
                 // Never persist arbitrary command arguments; they may contain credentials.
                 log(context, "أمر مش معروف", "أمر غير معروف: /$command", actor)
-                "أمر مش معروف: /$command"
+                "أمر مش معروف: /$command\nابعت /help عشان تشوف الأوامر."
             }
         }
     }
+
+    /**
+     * /photo, /video, /audio: explicit owner capture through the armed/pending model.
+     * Auth is the caller's (owner Telegram chat, or owner number + SMS secret); this
+     * only runs the request and reports honestly what Android will actually do.
+     */
+    private fun captureCommand(
+        context: Context,
+        settings: VigilSettings,
+        command: String,
+        actor: String,
+    ): String {
+        val steps = CapturePolicy.stepsForOwnerCommand(command) ?: return "أمر مش معروف: /$command"
+        val wasEnabled = settings.dualCameraEvidenceEnabled
+        if (!wasEnabled) {
+            // The owner explicitly ordering a capture is consent to switch evidence
+            // capture on; without it the request could never run or even queue. Said
+            // out loud in the reply, and it stays on for intruder capture too.
+            settings.dualCameraEvidenceEnabled = true
+        }
+        val result = CaptureService.requestCapture(context, steps, "أمر /$command من $actor")
+        val droppedNote = if (result.droppedSteps.isEmpty()) {
+            ""
+        } else {
+            "\nاتخطى لصلاحية ناقصة: " +
+                result.droppedSteps.joinToString("، ") { stepLabel(it) } +
+                ". افتح إعدادات التطبيق واسمح بالكاميرا والمايك."
+        }
+        val enabledNote = if (wasEnabled) "" else "\nتصوير الأدلة كان مقفول، ففعّلته."
+        val reply = (when (result.status) {
+            CaptureService.RequestStatus.STARTED ->
+                "بدأ التسجيل: ${result.steps.joinToString("، ") { stepLabel(it) }}.\n" +
+                    "الأدلة هتوصلك هنا أول ما تتسجل."
+            CaptureService.RequestStatus.QUEUED_BEHIND_ACTIVE ->
+                "فيه تسجيل شغال دلوقتي، وطلبك اتحط في الطابور بعده على طول: " +
+                    result.steps.joinToString("، ") { stepLabel(it) } +
+                    ".\nالأدلة هتوصلك هنا أول ما تتسجل."
+            CaptureService.RequestStatus.QUEUED_TAP_TO_CAPTURE ->
+                "التصوير مش مجهّز في الخلفية دلوقتي (Android بيمنع بدء الكاميرا من أمر " +
+                    "في الخلفية)، فحطيت الطلب في الانتظار: " +
+                    result.steps.joinToString("، ") { stepLabel(it) } +
+                    ".\nهيظهر إشعار على التليفون، لمسة واحدة عليه تبدأ التسجيل. " +
+                    "ولو فتحت التطبيق مرة هيتجهّز والأوامر الجاية هتشتغل على طول."
+            CaptureService.RequestStatus.NO_PERMISSION ->
+                "ماعرفتش أسجل: صلاحية الكاميرا والمايك مش ممنوحة للتطبيق."
+            CaptureService.RequestStatus.FEATURE_DISABLED ->
+                "تصوير الأدلة مقفول من الإعدادات، فالطلب ما اتنفذش."
+        }) + droppedNote + enabledNote
+        log(context, "طلب تصوير عن بعد", "/$command من $actor — ${result.status}", actor)
+        return reply
+    }
+
+    /**
+     * /lost: everything at once for a phone that is gone — front photo, lock, loud
+     * ring, live location, and an owner message on the lock screen. Each part reports
+     * its own result; one failing part never blocks the rest.
+     */
+    private fun lostCommand(context: Context, settings: VigilSettings, actor: String): String {
+        // Photo first, before the lock and the noise: armed capture works on the lock
+        // screen, and an unarmed request is queued for a tap either way.
+        val wasEnabled = settings.dualCameraEvidenceEnabled
+        if (!wasEnabled) settings.dualCameraEvidenceEnabled = true
+        val photo = CaptureService.requestCapture(
+            context,
+            listOf(CapturePolicy.Step.FRONT_PHOTO),
+            "أمر /lost من $actor",
+        )
+        settings.lockScreenArmed = true
+        val locked = AdminActions.lockNow(context)
+        val shown = runCatching {
+            context.startActivity(
+                Intent(context, LockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            true
+        }.getOrDefault(false)
+        val rang = ringNow(context)
+        val locationText = LocationHelper.describe(LocationHelper.lastKnown(context))
+        val live = when (LiveLocation.start(context)) {
+            LiveLocation.StartResult.STARTED -> "بدأت جلسة موقع مباشر (نقطة كل 30 ثانية لمدة 15 دقيقة). للإيقاف: /loc stop"
+            LiveLocation.StartResult.ALREADY_RUNNING -> "جلسة الموقع المباشر شغالة وتم تمديدها 15 دقيقة. للإيقاف: /loc stop"
+            LiveLocation.StartResult.PERMISSION_DENIED -> "الموقع المباشر مابدأش: صلاحية الموقع مش ممنوحة."
+            LiveLocation.StartResult.LOCATION_DISABLED -> "الموقع المباشر مابدأش: خدمات الموقع مقفولة على التليفون."
+        }
+        // Owner message: keep a custom /msg if one is set, otherwise put the lost
+        // default on the lock screen so whoever finds it knows what to do.
+        val messageNote = if (lockScreenMessage(context).isNotEmpty()) {
+            "رسالة شاشة القفل اللي ظبطتها قبل كده لسه موجودة."
+        } else {
+            setLockScreenMessage(context, settings, DEFAULT_LOST_MESSAGE)
+            "حطيت رسالة على شاشة القفل: «$DEFAULT_LOST_MESSAGE»" +
+                (if (settings.ownerPhone.isNotEmpty()) " ورقمك ظاهر تحتها." else ".")
+        }
+        val photoNote = when (photo.status) {
+            CaptureService.RequestStatus.STARTED -> "الصورة الأمامية بتتاخد دلوقتي وهتوصلك هنا."
+            CaptureService.RequestStatus.QUEUED_BEHIND_ACTIVE ->
+                "الصورة الأمامية في الطابور بعد التسجيل اللي شغال، وهتوصلك هنا."
+            CaptureService.RequestStatus.QUEUED_TAP_TO_CAPTURE ->
+                "الصورة الأمامية معلقة: التصوير مش مجهّز في الخلفية، وهيظهر إشعار على " +
+                    "التليفون لمسة واحدة عليه تبدأ التسجيل."
+            CaptureService.RequestStatus.NO_PERMISSION ->
+                "الصورة ماتاخدتش: صلاحية الكاميرا مش ممنوحة."
+            CaptureService.RequestStatus.FEATURE_DISABLED ->
+                "الصورة ماتاخدتش: تصوير الأدلة مقفول."
+        }
+        log(
+            context,
+            "وضع الضياع",
+            "قفل: ${if (locked || shown) "تمام" else "فشل"}، رنة: ${if (rang) "شغالة" else "فشلت"}، " +
+                "صورة: ${photo.status}، من $actor",
+            actor,
+        )
+        return buildString {
+            appendLine("وضع الضياع شغال:")
+            appendLine(
+                "القفل: " + (when {
+                    locked && shown -> "اتقفل وشاشة القفل ظهرت ✅"
+                    shown -> "شاشة القفل ظهرت، وقفل الشاشة نفسه ماشتغلش (مدير الجهاز مش مفعّل)"
+                    locked -> "اتقفل ✅"
+                    else -> "ماعرفتش أقفل التليفون (مدير الجهاز مش مفعّل)"
+                })
+            )
+            appendLine("الرنة: " + (if (rang) "بيرن بأعلى صوت 🔔 للإيقاف: /ring stop" else "ماعرفتش أشغّل الرنة"))
+            appendLine("الصورة: $photoNote")
+            if (!wasEnabled) appendLine("تصوير الأدلة كان مقفول، ففعّلته.")
+            appendLine(messageNote)
+            appendLine(locationText)
+            append(live)
+        }
+    }
+
+    /** /msg <text> sets the lock-screen owner message; /msg off clears it. */
+    private fun msgCommand(
+        context: Context,
+        settings: VigilSettings,
+        rest: String,
+        actor: String,
+    ): String {
+        val text = rest.trim()
+        if (text.isEmpty()) {
+            val current = lockScreenMessage(context)
+            return if (current.isEmpty()) {
+                "مفيش رسالة على شاشة القفل دلوقتي.\n" +
+                    "لتعيين واحدة: /msg <النص> (لحد ${CommandParser.MAX_MESSAGE_CHARS} حرف)"
+            } else {
+                "رسالة شاشة القفل دلوقتي: «$current»\n" +
+                    "للتغيير: /msg <النص> — وللمسح: /msg off"
+            }
+        }
+        if (text.equals("off", ignoreCase = true) || text.equals("clear", ignoreCase = true)) {
+            clearLockScreenMessage(context, settings)
+            log(context, "رسالة شاشة القفل اتمسحت", "من $actor", actor)
+            return "رسالة شاشة القفل اتمسحت."
+        }
+        val (capped, truncated) = CommandParser.capMessage(text)
+        val systemApplied = setLockScreenMessage(context, settings, capped)
+        // The message itself is meant to be read by strangers, but the log keeps only
+        // its length: command arguments are never persisted verbatim.
+        log(context, "رسالة شاشة قفل جديدة", "${capped.length} حرف، من $actor", actor)
+        return "الرسالة بقت على شاشة قفل Vigil: «$capped»" +
+            (if (truncated) "\nالنص كان أطول من ${CommandParser.MAX_MESSAGE_CHARS} حرف فاتقص." else "") +
+            (if (systemApplied) {
+                "\nوظهرت كمان على شاشة قفل أندرويد نفسها."
+            } else {
+                "\nملحوظة: شاشة قفل أندرويد نفسها مش بتقبل رسالة من تطبيق مدير جهاز " +
+                    "عادي، فالرسالة بتظهر على شاشة قفل Vigil."
+            })
+    }
+
+    private fun stepLabel(step: CapturePolicy.Step): String = when (step) {
+        CapturePolicy.Step.FRONT_PHOTO -> "صورة أمامية"
+        CapturePolicy.Step.BACK_PHOTO -> "صورة خلفية"
+        CapturePolicy.Step.FRONT_VIDEO -> "فيديو أمامي 10 ثواني"
+        CapturePolicy.Step.BACK_VIDEO -> "فيديو خلفي 10 ثواني"
+        CapturePolicy.Step.AUDIO -> "تسجيل صوت 10 ثواني"
+    }
+
+    // The lock-screen message lives in VigilSettings' prefs file under a raw key (the
+    // settings class is not extended here) and is mirrored into rewardText, which is
+    // the line Vigil's lock screen already shows under the warning, above the owner's
+    // number. The reward text it replaced is kept aside and restored by /msg off.
+    private fun lockScreenPrefs(context: Context) =
+        context.applicationContext.getSharedPreferences("vigil_settings", Context.MODE_PRIVATE)
+
+    private fun lockScreenMessage(context: Context): String =
+        lockScreenPrefs(context).getString(KEY_LOCK_MESSAGE, "").orEmpty()
+
+    /** Returns true only when Android's own lock screen accepted the message too. */
+    private fun setLockScreenMessage(
+        context: Context,
+        settings: VigilSettings,
+        message: String,
+    ): Boolean {
+        val prefs = lockScreenPrefs(context)
+        val editor = prefs.edit().putString(KEY_LOCK_MESSAGE, message)
+        if (lockScreenMessage(context).isEmpty()) {
+            editor.putString(KEY_REWARD_BEFORE_MESSAGE, settings.rewardText)
+        }
+        editor.apply()
+        settings.rewardText = message
+        return AdminActions.setLockScreenMessage(context, message)
+    }
+
+    private fun clearLockScreenMessage(context: Context, settings: VigilSettings) {
+        val prefs = lockScreenPrefs(context)
+        val previousReward = prefs.getString(KEY_REWARD_BEFORE_MESSAGE, null)
+        prefs.edit().remove(KEY_LOCK_MESSAGE).remove(KEY_REWARD_BEFORE_MESSAGE).apply()
+        settings.rewardText = previousReward ?: DEFAULT_REWARD_TEXT
+        AdminActions.setLockScreenMessage(context, null)
+    }
+
+    private const val KEY_LOCK_MESSAGE = "lock_screen_message"
+    private const val KEY_REWARD_BEFORE_MESSAGE = "reward_before_lock_message"
+    private const val DEFAULT_REWARD_TEXT = "فيه مكافأة لمن يرجّعه"
+    private const val DEFAULT_LOST_MESSAGE = "التليفون دا ضايع، لو لقيته كلمني على الرقم اللي تحت"
+
+    private val HELP_TEXT = """
+        أوامر Vigil:
+        /status — حالة التليفون والحماية
+        /loc — الموقع + جلسة موقع مباشر 15 دقيقة (/loc stop للإيقاف)
+        /history — آخر نقاط موقع متسجلة (/history 20 لعدد أكبر)
+        /photo — صورة أمامية وخلفية دلوقتي
+        /video — فيديو أمامي وخلفي 10 ثواني
+        /audio — تسجيل صوت 10 ثواني
+        /lost — وضع الضياع: قفل + رنة + موقع مباشر + صورة أمامية + رسالة على شاشة القفل
+        /msg <النص> — رسالة على شاشة القفل (/msg off للمسح)
+        /ring — رنة بأعلى صوت (/ring stop للإيقاف)
+        /lock — قفل التليفون دلوقتي
+        /dead — الشاشة السودة (/normal للرجوع)
+        /stop — إيقاف الرنة وكتم التنبيهات 30 دقيقة (/stop 60 لعدد دقائق، /resume للرجوع)
+        /net — أزرار وضع الطيران وبيانات الموبايل
+        /diag — تشخيص كامل
+        /version — إصدار التطبيق وحالة التصوير
+        /update — فحص وجود تحديث
+        /wipe confirm <كود المسح> — مسح التليفون كله (مش بيتنفذ من SMS)
+        من SMS: ابعت vigil <السر> وبعدها الأمر من غير شرطة، زي: vigil <السر> photo
+    """.trimIndent()
 
     /**
      * The "رن" button on the home screen goes through the same path as /ring, so the sound can be
@@ -348,5 +633,53 @@ object CommandHandler {
 
     private fun log(context: Context, title: String, detail: String, actor: String) {
         AlertDispatcher.dispatch(context, title, detail, actor)
+    }
+}
+
+/**
+ * Pure command parsing, kept Android-free so it is unit-testable. Accepts the Telegram
+ * form ("/photo", "/photo@BotName", "/msg some text") and the SMS form the receiver
+ * passes after stripping "vigil <secret>" ("photo", "msg some text"). [Parsed.rest]
+ * preserves the original case and spacing after the command word, because /msg text
+ * is shown to whoever finds the phone exactly as the owner wrote it.
+ */
+internal object CommandParser {
+
+    /** Lock-screen messages longer than this are truncated, never silently dropped. */
+    const val MAX_MESSAGE_CHARS = 120
+
+    data class Parsed(
+        val command: String,
+        val argument: String?,
+        val rest: String,
+        val parts: List<String>,
+    )
+
+    fun parse(raw: String): Parsed? {
+        val trimmed = raw.trim().trimStart('/')
+        if (trimmed.isEmpty()) return null
+        val parts = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val first = parts.firstOrNull() ?: return null
+        // Telegram appends @BotName when a command is tapped from the menu in some
+        // clients; the command is still the same owner command.
+        val command = first.substringBefore('@').lowercase()
+        if (command.isEmpty()) return null
+        val rest = trimmed.substring(first.length).trim()
+        return Parsed(
+            command = command,
+            argument = parts.getOrNull(1)?.lowercase(),
+            rest = rest,
+            parts = parts,
+        )
+    }
+
+    /** Returns the message capped at [MAX_MESSAGE_CHARS] and whether it was truncated. */
+    fun capMessage(text: String): Pair<String, Boolean> {
+        val trimmed = text.trim()
+        return if (trimmed.length <= MAX_MESSAGE_CHARS) {
+            trimmed to false
+        } else {
+            trimmed.take(MAX_MESSAGE_CHARS).trimEnd() to true
+        }
     }
 }

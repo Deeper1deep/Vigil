@@ -1,6 +1,8 @@
 package com.deeper.vigil.ui
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,6 +31,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.ServiceMode
+import com.deeper.vigil.data.SettingsTransfer
+import com.deeper.vigil.data.SettingsTransferException
+import com.deeper.vigil.notify.UpdateChecker
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.security.CodePolicy
@@ -76,6 +81,117 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
     var mode by remember { mutableStateOf(settings.serviceMode) }
     var dualEvidenceEnabled by remember { mutableStateOf(settings.dualCameraEvidenceEnabled) }
+    // Charger alerts live in the same prefs file VigilSettings uses; the
+    // feature reading "charger_alerts" is wired separately.
+    val settingsPrefs = remember {
+        context.getSharedPreferences("vigil_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var chargerAlerts by remember {
+        mutableStateOf(settingsPrefs.getBoolean(SettingsTransfer.CHARGER_ALERTS_KEY, false))
+    }
+    var exportPass by remember { mutableStateOf("") }
+    var exportPassConfirm by remember { mutableStateOf("") }
+    var importPass by remember { mutableStateOf("") }
+    var transferStatus by remember { mutableStateOf("") }
+    var transferBusy by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf("") }
+    var updateBusy by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) {
+            transferStatus = "اتلغى التصدير، مفيش ملف اتعمل."
+        } else if (!transferBusy) {
+            val pass = exportPass
+            transferBusy = true
+            transferStatus = "جاري تشفير الإعدادات وكتابة الملف…"
+            Thread({
+                val result = runCatching {
+                    val envelope = SettingsTransfer.exportEnvelope(context, pass)
+                    val output = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: throw SettingsTransferException("مش قادر أكتب في المكان اللي اخترته.")
+                    output.use { it.write(envelope.toByteArray(Charsets.UTF_8)) }
+                    "اتصدّرت الإعدادات مشفرة. احفظ كلمة السر، من غيرها الملف ملوش لازمة."
+                }
+                Handler(Looper.getMainLooper()).post {
+                    transferBusy = false
+                    result.onSuccess { message ->
+                        transferStatus = message
+                        exportPass = ""
+                        exportPassConfirm = ""
+                    }.onFailure { error ->
+                        transferStatus = (error as? SettingsTransferException)?.message
+                            ?: "تعذر التصدير: ${error.message ?: "خطأ غير معروف"}"
+                    }
+                }
+            }, "vigil-settings-export").start()
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !transferBusy) {
+            val pass = importPass
+            transferBusy = true
+            transferStatus = "جاري فك تشفير الملف والتحقق منه…"
+            Thread({
+                val result = runCatching {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw SettingsTransferException("مش قادر أفتح الملف اللي اخترته.")
+                    val text = input.use { stream ->
+                        val collected = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            collected.write(buffer, 0, read)
+                            if (collected.size() > 1_000_000) {
+                                throw SettingsTransferException(
+                                    "الملف كبير زيادة عن اللزوم، مش ملف إعدادات Vigil."
+                                )
+                            }
+                        }
+                        String(collected.toByteArray(), Charsets.UTF_8)
+                    }
+                    SettingsTransfer.importEnvelope(context, text, pass)
+                }
+                Handler(Looper.getMainLooper()).post {
+                    transferBusy = false
+                    result.onSuccess { report ->
+                        transferStatus = report.summaryArabic()
+                        importPass = ""
+                        // Reflect imported values in the fields above and
+                        // re-apply the parts that act immediately.
+                        phone = settings.ownerPhone
+                        reward = settings.rewardText
+                        token = settings.telegramBotToken
+                        ownerTelegramId = TrustedContacts(context).ownerTelegramId
+                        alertEmail = settings.alertEmail
+                        smtpUser = settings.smtpUser
+                        hasSmtpPassword = settings.smtpPassword.isNotEmpty()
+                        hasCode = settings.hasLockCode
+                        hasWipe = settings.hasWipeCode
+                        mode = settings.serviceMode
+                        dualEvidenceEnabled = settings.dualCameraEvidenceEnabled
+                        chargerAlerts = settingsPrefs.getBoolean(
+                            SettingsTransfer.CHARGER_ALERTS_KEY, false
+                        )
+                        LauncherControl.apply(context)
+                        hidden = LauncherControl.isHidden(context)
+                        if (settings.telegramBotToken.isNotEmpty()) {
+                            VigilService.start(context)
+                        }
+                        diag = Diagnostics.report(context)
+                    }.onFailure { error ->
+                        transferStatus = (error as? SettingsTransferException)?.message
+                            ?: "تعذر الاستيراد: ${error.message ?: "خطأ غير معروف"}"
+                    }
+                }
+            }, "vigil-settings-import").start()
+        }
+    }
 
     Column(
         Modifier
@@ -161,7 +277,21 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     supportingText = { Text("أدخل Chat ID الرقمي (حتى 20 رقمًا)، وليس @username. لا يتم ربط أول شخص يرسل للبوت تلقائيًا.", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-
+                Spacer(Modifier.height(14.dp))
+                SectionTitle("تنبيه الشاحن", if (chargerAlerts) "شغال" else "مقفول")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "يبعت تنبيه لما حالة الشاحن تتغير (يتوصل أو يتفصل).",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (chargerAlerts) "إيقاف تنبيه الشاحن" else "تفعيل تنبيه الشاحن") {
+                    chargerAlerts = !chargerAlerts
+                    settingsPrefs.edit()
+                        .putBoolean(SettingsTransfer.CHARGER_ALERTS_KEY, chargerAlerts)
+                        .apply()
+                }
             }
         }
 
@@ -508,6 +638,111 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     })
                 } else {
                     Text("فعّل Dual Camera Evidence أولاً لتشغيل اختبار التصوير.", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("نسخة الإعدادات")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "تصدير الإعدادات وجهات الاتصال الموثوقة في ملف مشفر بكلمة سر من اختيارك " +
+                        "(تشفير AES-256). الملف بيضم توكن تيليجرام وكلمة سر الإيميل وأكواد القفل " +
+                        "والمسح في صورة مشفرة بس، ومفيش أي نسخة مكشوفة بتتكتب. " +
+                        "مش بيتصدّر: " + SettingsTransfer.EXCLUDED_ARABIC.joinToString("؛ ") + ".",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = exportPass,
+                    onValueChange = { exportPass = it },
+                    label = { Text("كلمة سر التصدير (8 حروف على الأقل)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = exportPassConfirm,
+                    onValueChange = { exportPassConfirm = it },
+                    label = { Text("تأكيد كلمة سر التصدير") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(text = "تصدير الإعدادات", onClick = {
+                    when {
+                        transferBusy -> Unit
+                        exportPass.length < SettingsTransfer.MIN_PASSPHRASE_LENGTH ->
+                            transferStatus = "كلمة سر التصدير لازم تكون 8 حروف على الأقل."
+                        exportPass != exportPassConfirm ->
+                            transferStatus = "كلمة السر وتأكيدها مش زي بعض."
+                        else -> exportLauncher.launch("vigil-settings-encrypted.json")
+                    }
+                })
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = importPass,
+                    onValueChange = { importPass = it },
+                    label = { Text("كلمة سر ملف الاستيراد") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(text = "استيراد الإعدادات", onClick = {
+                    when {
+                        transferBusy -> Unit
+                        importPass.isEmpty() ->
+                            transferStatus = "اكتب كلمة سر الاستيراد الأول."
+                        else -> importLauncher.launch(arrayOf("*/*"))
+                    }
+                })
+                if (transferStatus.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        transferStatus,
+                        color = VigilColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                SectionTitle("التحديثات")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "فحص يدوي بس: بيقارن إصدارك بآخر إصدار منشور على GitHub، " +
+                        "ومفيش تنزيل تلقائي.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(
+                    text = if (updateBusy) "جاري الفحص…" else "فحص التحديثات",
+                    onClick = {
+                        if (!updateBusy) {
+                            updateBusy = true
+                            updateStatus = ""
+                            Thread({
+                                val result = UpdateChecker.checkNow(context)
+                                Handler(Looper.getMainLooper()).post {
+                                    updateStatus = result
+                                    updateBusy = false
+                                }
+                            }, "vigil-update-check").start()
+                        }
+                    },
+                )
+                if (updateStatus.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        updateStatus,
+                        color = VigilColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
         }

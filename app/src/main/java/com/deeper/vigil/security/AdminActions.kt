@@ -34,6 +34,23 @@ object AdminActions {
         }.getOrDefault(false)
     }
 
+    /**
+     * Sets (or clears, with null) the owner message on Android's own lock screen.
+     * DevicePolicyManager only allows this for a device owner; a plain device admin —
+     * which is what Vigil is — gets a SecurityException, so this returns false and the
+     * caller falls back to Vigil's own lock screen, which shows the same text. Never
+     * throws: a refused lock-screen message must not break /msg or /lost.
+     */
+    fun setLockScreenMessage(context: Context, message: String?): Boolean {
+        val manager = dpm(context) ?: return false
+        if (!manager.isAdminActive(adminComponent(context))) return false
+        if (!manager.isDeviceOwnerApp(context.packageName)) return false
+        return runCatching {
+            manager.setDeviceOwnerLockScreenInfo(adminComponent(context), message)
+            true
+        }.getOrDefault(false)
+    }
+
     fun setPasswordQuality(context: Context) {
         val admin = adminComponent(context)
         val manager = dpm(context) ?: return

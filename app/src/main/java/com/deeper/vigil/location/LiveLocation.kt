@@ -70,7 +70,8 @@ object LiveLocation {
                         LocationAccessState.AVAILABLE -> Unit
                     }
 
-                    val fix = LocationHelper.fresh(appContext, 12_000)
+                    // fresh() records each fix into the encrypted LocationHistory as "live".
+                    val fix = LocationHelper.fresh(appContext, 12_000, source = "live")
                     if (gen != generation) return@Thread
                     // Permission/provider state may change while the location request is waiting.
                     if (LocationHelper.accessState(appContext) != LocationAccessState.AVAILABLE) continue

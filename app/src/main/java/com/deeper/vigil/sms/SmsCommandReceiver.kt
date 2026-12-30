@@ -121,15 +121,44 @@ class SmsCommandReceiver : BroadcastReceiver() {
             }
 
             val command = words.drop(2).joinToString(" ")
-            val answer = CommandHandler.handle(context, command, "رسالة من $sender")
-            reply(context, message, answer)
+            // Commands run off the receiver's main thread: /update is a blocking
+            // network call and /loc can wait for a fresh fix, neither of which may
+            // hold a broadcast. goAsync keeps the process alive for the answer; the
+            // replay fingerprint above was already claimed synchronously, so a
+            // redelivery during execution is still refused. The same owner-number +
+            // secret + freshness checks above gate every command, new ones included;
+            // only wipe stays refused over SMS.
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            Thread({
+                try {
+                    val answer = runCatching {
+                        CommandHandler.handle(appContext, command, "رسالة من $sender")
+                    }.getOrElse { "حصل خطأ أثناء تنفيذ الأمر." }
+                    reply(appContext, message, answer)
+                } finally {
+                    pendingResult.finish()
+                }
+            }, "vigil-sms-command").apply {
+                isDaemon = true
+                start()
+            }
         }
     }
 
     private fun reply(context: Context, message: SmsMessage, text: String) {
         val target = message.originatingAddress ?: return
         runCatching {
-            SmsManager.getDefault().sendTextMessage(target, null, text, null, null)
+            // Long replies (/help, /history, /lost) do not fit one SMS segment;
+            // sendTextMessage would fail or truncate them, so split properly.
+            @Suppress("DEPRECATION")
+            val sms = SmsManager.getDefault()
+            val parts = sms.divideMessage(text)
+            if (parts.size <= 1) {
+                sms.sendTextMessage(target, null, text, null, null)
+            } else {
+                sms.sendMultipartTextMessage(target, null, parts, null, null)
+            }
         }.onFailure {
             EventLog(context).tryAdd(
                 LogEntry(System.currentTimeMillis(), "الرد على الرسالة مابعتش", it.message.orEmpty(), target)
