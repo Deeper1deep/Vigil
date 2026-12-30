@@ -232,10 +232,10 @@ class TelegramBot(private val context: Context, private val token: String) {
         fun button(label: String, command: String) =
             JSONObject().put("text", label).put("callback_data", command)
         val rows = JSONArray()
-            .put(JSONArray().put(button("الحالة", "status")).put(button("الموقع", "loc")))
-            .put(JSONArray().put(button("صورة", "photo")).put(button("فيديو", "video")).put(button("صوت", "audio")))
-            .put(JSONArray().put(button("رنة", "ring")).put(button("قفل", "lock")))
-            .put(JSONArray().put(button("وضع الضياع", "lost")).put(button("سجل الموقع", "history")))
+            .put(JSONArray().put(button("📊 الحالة", "status")).put(button("📍 الموقع", "loc")))
+            .put(JSONArray().put(button("📸 صورة", "photo")).put(button("🎥 فيديو", "video")).put(button("🎙️ صوت", "audio")))
+            .put(JSONArray().put(button("🔔 رنة", "ring")).put(button("🔒 قفل", "lock")))
+            .put(JSONArray().put(button("🚨 وضع الضياع", "lost")).put(button("🗺️ سجل الموقع", "history")))
         return JSONObject().put("inline_keyboard", rows)
     }
 
