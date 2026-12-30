@@ -201,17 +201,45 @@ class VigilSettings(context: Context) {
             if (!secure.encrypted) return "غير متاح"
             // Rotate legacy short secrets so upgraded installs receive the stronger format too.
             if (existing.length >= 16) return existing
-            val random = SecureRandom()
-            val fresh = buildString {
-                repeat(16) {
-                    append(ALPHABET[random.nextInt(ALPHABET.length)])
-                }
-            }
+            val fresh = newSmsSecret()
             return runCatching {
                 secure.put(KEY_SMS_SECRET, fresh)
                 fresh
             }.getOrDefault("غير متاح")
         }
+
+    /** True when a secret already exists, without generating one as a side effect. */
+    val hasSmsSecret: Boolean
+        get() = secure.encrypted && secure.get(KEY_SMS_SECRET).length >= 16
+
+    /**
+     * Replaces the SMS command secret. The old secret stops working the moment the new one
+     * is stored; returns the new secret to show the owner exactly once, or null when
+     * encrypted storage is unavailable (nothing is changed then).
+     */
+    fun rotateSmsSecret(): String? {
+        if (!secure.encrypted) return null
+        val fresh = newSmsSecret()
+        return runCatching {
+            secure.put(KEY_SMS_SECRET, fresh)
+            check(secure.get(KEY_SMS_SECRET) == fresh) { "secret rotation did not persist" }
+            fresh
+        }.getOrNull()
+    }
+
+    private fun newSmsSecret(): String {
+        val random = SecureRandom()
+        return com.deeper.vigil.security.SmsSecretPolicy.generate { bound -> random.nextInt(bound) }
+    }
+
+    /**
+     * Critical-alert SMS fallback when Telegram/email cannot deliver. Default on; it only
+     * ever sends while SEND_SMS is granted, so a fresh install without the permission is
+     * effectively off until the owner grants it in Settings.
+     */
+    var smsAlertsEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SMS_ALERTS, true)
+        set(value) = prefs.edit().putBoolean(KEY_SMS_ALERTS, value).apply()
 
     /**
      * While this is in the future, alerts stay on the phone and are not sent out. /stop sets it,
@@ -325,7 +353,7 @@ class VigilSettings(context: Context) {
         var lastMigrationWarnAt: Long = 0L
 
         const val KEY_SMS_SECRET = "sms_secret"
-        const val ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+        const val KEY_SMS_ALERTS = "sms_alerts_enabled"
         const val KEY_CODE_LENGTH = "lock_code_length"
         const val KEY_ATTEMPTS = "lock_attempts"
         const val KEY_LOCKOUT = "lockout_until"

@@ -15,7 +15,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,7 +42,6 @@ import com.deeper.vigil.security.CodePolicy
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.Diagnostics
 import com.deeper.vigil.security.LauncherControl
-import com.deeper.vigil.security.appDetailsIntent
 import com.deeper.vigil.security.hasSms
 import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.security.requestDeviceAdminIntent
@@ -75,9 +76,16 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var hidden by remember { mutableStateOf(LauncherControl.isHidden(context)) }
     var iconNote by remember { mutableStateOf("") }
-    val smsReady = hasSms(context)
-    val smsSecret = remember { settings.smsSecret }
-    val smsSecureReady = settings.secureStorageAvailable && smsSecret.isNotBlank() && smsSecret != "غير متاح"
+    var smsReady by remember { mutableStateOf(hasSms(context)) }
+    var hasSmsSecret by remember { mutableStateOf(settings.hasSmsSecret) }
+    val smsSecureReady = settings.secureStorageAvailable
+    var smsAlerts by remember { mutableStateOf(settings.smsAlertsEnabled) }
+    var showRotateConfirm by remember { mutableStateOf(false) }
+    var shownSecret by remember { mutableStateOf("") }
+    var secretNote by remember { mutableStateOf("") }
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { smsReady = hasSms(context) }
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
     var mode by remember { mutableStateOf(settings.serviceMode) }
     var dualEvidenceEnabled by remember { mutableStateOf(settings.dualCameraEvidenceEnabled) }
@@ -331,21 +339,65 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 SectionTitle("أوامر الرسائل", if (smsReady && smsSecureReady) "شغالة" else "متوقفة")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (smsReady && smsSecureReady) {
-                        "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${smsSecret} lock"
-                    } else if (!smsSecureReady) {
-                        "أوامر الرسائل متوقفة لأن التخزين المشفر غير متاح. لن يتم استخدام سر غير محمي."
-                    } else {
-                        "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اضغط الزر تحت واسمح بالرسائل من صفحة التطبيق."
+                    when {
+                        !smsSecureReady ->
+                            "أوامر الرسائل متوقفة لأن التخزين المشفر غير متاح. لن يتم استخدام سر غير محمي."
+                        !hasSmsSecret ->
+                            "لسه مفيش سر لأوامر الرسائل. اضغط الزر تحت عشان يتعمل سر ويظهرلك مرة واحدة بس."
+                        smsReady ->
+                            "لو مفيش إنترنت خالص، ابعت رسالة من رقمك بالشكل دا:\n vigil <السر> lock\nالسر مش بيظهر هنا تاني حفاظًا عليه؛ لو نسيته غيّره من الزر تحت."
+                        else ->
+                            "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اسمح بيها من الزر تحت."
                     },
                     color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (!smsReady && smsSecureReady) {
                     Spacer(Modifier.height(8.dp))
-                    PrimaryButton(text = "افتح صلاحيات التطبيق", onClick = {
-                        context.startActivity(appDetailsIntent(context))
+                    PrimaryButton(text = "اسمح بصلاحية الرسائل", onClick = {
+                        smsPermissionLauncher.launch(
+                            arrayOf(
+                                android.Manifest.permission.RECEIVE_SMS,
+                                android.Manifest.permission.SEND_SMS,
+                            )
+                        )
                     })
+                }
+                if (smsSecureReady) {
+                    Spacer(Modifier.height(8.dp))
+                    GhostButton(if (hasSmsSecret) "تغيير سر أوامر SMS" else "تعيين سر أوامر SMS") {
+                        showRotateConfirm = true
+                    }
+                }
+                if (secretNote.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(secretNote, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(14.dp))
+                SectionTitle(
+                    "تنبيهات SMS عند انقطاع النت",
+                    if (smsAlerts && smsReady) "شغالة" else "متوقفة",
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "لو تنبيه حرج (اقتحام، تغيير شريحة، إيقاف الحماية، مسح، وضع ميت) ماوصلش تليجرام ولا إيميل عشان النت مقطوع، " +
+                        "هيتبعت SMS لرقمك ولأرقام الأشخاص الموثوقين، بحد أقصى 5 رسائل في اليوم. " +
+                        if (smsReady) "" else "محتاجة صلاحية إرسال الرسائل الأول.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (smsAlerts) "إيقاف تنبيهات SMS" else "تفعيل تنبيهات SMS") {
+                    smsAlerts = !smsAlerts
+                    settings.smsAlertsEnabled = smsAlerts
+                    if (smsAlerts && !smsReady) {
+                        smsPermissionLauncher.launch(
+                            arrayOf(
+                                android.Manifest.permission.RECEIVE_SMS,
+                                android.Manifest.permission.SEND_SMS,
+                            )
+                        )
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 SectionTitle("طريقة الشغل", modeLabel(mode))
@@ -768,5 +820,68 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
         }
 
         Spacer(Modifier.height(90.dp))
+    }
+    if (showRotateConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRotateConfirm = false },
+            title = { Text(if (hasSmsSecret) "تغيير سر أوامر SMS؟" else "تعيين سر أوامر SMS؟") },
+            text = {
+                Text(
+                    if (hasSmsSecret) {
+                        "السر القديم هيوقف فورًا، وأي رسالة بيه هتترفض. السر الجديد هيظهر مرة واحدة بس، احفظه في مكان آمن."
+                    } else {
+                        "هيتعمل سر جديد لأوامر الرسائل ويظهر مرة واحدة بس. احفظه في مكان آمن."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRotateConfirm = false
+                    val fresh = settings.rotateSmsSecret()
+                    if (fresh == null) {
+                        secretNote = "تعذر تغيير السر لأن التخزين المشفر غير متاح. السر القديم لسه شغال."
+                    } else {
+                        hasSmsSecret = true
+                        shownSecret = fresh
+                        secretNote = ""
+                    }
+                }) { Text("تمام، غيّر") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRotateConfirm = false }) { Text("إلغاء") }
+            },
+        )
+    }
+    if (shownSecret.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { shownSecret = "" },
+            title = { Text("سر أوامر SMS الجديد") },
+            text = {
+                Column {
+                    Text("دا هيظهر مرة واحدة بس ومش هيتعرض تاني:")
+                    Spacer(Modifier.height(10.dp))
+                    Text(shownSecret, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "ابعت من رقمك: vigil $shownSecret lock",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VigilColors.TextSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Vigil SMS secret", shownSecret)
+                    )
+                    secretNote = "اتنسخ السر. احفظه في مكان آمن وامسحه من الحافظة بعدها."
+                    shownSecret = ""
+                }) { Text("نسخ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { shownSecret = "" }) { Text("حفظته") }
+            },
+        )
     }
 }

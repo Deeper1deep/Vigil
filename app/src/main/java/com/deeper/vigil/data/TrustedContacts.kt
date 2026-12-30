@@ -5,7 +5,7 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ContactChannel { TELEGRAM, EMAIL }
+enum class ContactChannel { TELEGRAM, EMAIL, PHONE }
 
 data class TrustedContact(
     val value: String,
@@ -60,15 +60,18 @@ class TrustedContacts(context: Context) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return@synchronized null
 
-        val channel = if (trimmed.contains('@') && !trimmed.startsWith("@")) {
-            ContactChannel.EMAIL
-        } else {
-            ContactChannel.TELEGRAM
+        // A bare phone number is an SMS-alert contact (alerts only, never commands);
+        // anything with @ is email, the rest is a Telegram id.
+        val phone = com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(trimmed)
+        val channel = when {
+            trimmed.contains('@') && !trimmed.startsWith("@") -> ContactChannel.EMAIL
+            phone.isNotEmpty() && trimmed.all { it.isDigit() || it in "+ -()" } -> ContactChannel.PHONE
+            else -> ContactChannel.TELEGRAM
         }
-        val value = if (channel == ContactChannel.EMAIL) {
-            trimmed.lowercase()
-        } else {
-            trimmed
+        val value = when (channel) {
+            ContactChannel.EMAIL -> trimmed.lowercase()
+            ContactChannel.PHONE -> phone
+            ContactChannel.TELEGRAM -> trimmed
         }
         if (value.length > MAX_CONTACT_VALUE_LENGTH || label.trim().length > MAX_LABEL_LENGTH) return@synchronized null
         if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) return@synchronized null
@@ -110,6 +113,9 @@ class TrustedContacts(context: Context) {
 
     fun telegramIds(): List<String> = list().filter { it.channel == ContactChannel.TELEGRAM }.map { it.value }
 
+    /** Phone numbers that may receive critical SMS alerts when the internet is down. */
+    fun phones(): List<String> = list().filter { it.channel == ContactChannel.PHONE }.map { it.value }
+
     private fun save(items: List<TrustedContact>) {
         require(items.size <= MAX_CONTACTS) { "Too many trusted contacts" }
         require(items.all {
@@ -117,7 +123,9 @@ class TrustedContacts(context: Context) {
                 it.value.length <= MAX_CONTACT_VALUE_LENGTH &&
                 it.label.length <= MAX_LABEL_LENGTH &&
                 (it.channel != ContactChannel.EMAIL || EMAIL_PATTERN.matches(it.value)) &&
-                (it.channel != ContactChannel.TELEGRAM || TELEGRAM_TARGET_PATTERN.matches(it.value))
+                (it.channel != ContactChannel.TELEGRAM || TELEGRAM_TARGET_PATTERN.matches(it.value)) &&
+                (it.channel != ContactChannel.PHONE ||
+                    com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(it.value).isNotEmpty())
         }) { "Invalid trusted contact" }
 
         val array = JSONArray()
@@ -237,6 +245,11 @@ class TrustedContacts(context: Context) {
                 }
                 if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) {
                     throw IllegalStateException("Trusted contact entry $i has an invalid Telegram target")
+                }
+                if (channel == ContactChannel.PHONE &&
+                    com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(value).isEmpty()
+                ) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid phone")
                 }
                 add(TrustedContact(value, label.ifEmpty { value }, channel))
             }

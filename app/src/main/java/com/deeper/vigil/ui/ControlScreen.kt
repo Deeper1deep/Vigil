@@ -228,7 +228,7 @@ fun ControlScreen() {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "الأشخاص الموثوقين بيستقبلوا التنبيهات بس، تليجرام أو إيميل. الأوامر منك انت بس، من شاتك الخاص مع البوت.",
+                    "الأشخاص الموثوقين بيستقبلوا التنبيهات بس: تليجرام أو إيميل، ورقم التليفون بيستقبل تنبيهات SMS الحرجة لو النت مقطوع. الأوامر منك انت بس.",
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -574,7 +574,7 @@ private fun ContactRow(contact: TrustedContact, onRemove: () -> Unit) {
             Text(contact.value, color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
         }
         StatusChip(
-            if (contact.channel == ContactChannel.EMAIL) "إيميل" else "تيليجرام",
+            when (contact.channel) { ContactChannel.EMAIL -> "إيميل"; ContactChannel.PHONE -> "SMS"; ContactChannel.TELEGRAM -> "تيليجرام" },
             if (contact.channel == ContactChannel.EMAIL) VigilColors.TextSecondary else VigilColors.Ok,
         )
         Spacer(Modifier.width(8.dp))
@@ -598,14 +598,14 @@ private fun AddContactDialog(onDismiss: () -> Unit, onAdd: (String, String) -> U
         text = {
             Column {
                 Text(
-                    "الشخص الموثوق بيستقبل التنبيهات بس، سواء تليجرام أو إيميل. الأوامر بتتقبل منك انت بس.",
+                    "الشخص الموثوق بيستقبل التنبيهات بس: تليجرام أو إيميل أو رقم تليفون لتنبيهات SMS الحرجة. الأوامر بتتقبل منك انت بس.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
-                    label = { Text("Telegram ID أو إيميل") },
+                    label = { Text("Telegram ID أو إيميل أو رقم تليفون") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -380,6 +380,8 @@ object SettingsTransfer {
                         val valid = when (channel) {
                             ContactChannel.EMAIL -> EMAIL_PATTERN.matches(value)
                             ContactChannel.TELEGRAM -> TELEGRAM_ID_PATTERN.matches(value)
+                            ContactChannel.PHONE ->
+                                com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(value).isNotEmpty()
                         }
                         if (!valid) throw corrupt()
                         if (seen.add(value.lowercase())) {

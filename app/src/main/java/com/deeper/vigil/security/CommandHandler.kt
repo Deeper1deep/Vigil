@@ -154,7 +154,7 @@ object CommandHandler {
 
             "wipe" -> {
                 val now = System.currentTimeMillis()
-                if (settings.wipeLockedUntil > now) {
+                if (WipeLockoutPolicy.isLocked(settings.wipeLockedUntil, now)) {
                     "المسح مقفول مؤقتًا بعد محاولات كتير. جرّب بعد ${(settings.wipeLockedUntil - now) / 60_000L + 1} دقيقة."
                 } else if (!settings.hasWipeCode) {
                     "مفيش كود مسح متظبط في الإعدادات، والمسح مش هيتنفذ من غير كود مخصص ليه."
@@ -164,11 +164,9 @@ object CommandHandler {
                         "الأمر دا بيمسح كل حاجة على التليفون ومش بيتفك.\nلو متأكد ابعت: /wipe confirm <كود المسح>"
                     } else if (!SecretHash.verify(code, settings.wipeCodeHash)) {
                         val failures = settings.wipeFailures + 1
-                        settings.wipeFailures = failures
-                        if (failures >= 3) {
-                            settings.wipeLockedUntil = now + 15 * 60_000L
-                            settings.wipeFailures = 0
-                        }
+                        val state = WipeLockoutPolicy.onFailure(settings.wipeFailures, now)
+                        settings.wipeFailures = state.failures
+                        if (state.lockedUntil > 0L) settings.wipeLockedUntil = state.lockedUntil
                         AlertDispatcher.dispatch(
                             context,
                             "محاولة مسح بكود غلط",

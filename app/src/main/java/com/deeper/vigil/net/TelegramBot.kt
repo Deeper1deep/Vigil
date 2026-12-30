@@ -122,17 +122,22 @@ class TelegramBot(private val context: Context, private val token: String) {
         if (text.isNullOrBlank() || !text.startsWith("/")) return
         val commandName = text.trim().substringBefore(" ").take(32)
 
-        if (!update.isPrivateChat) {
-            log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", "تم رفض الأمر /$commandName من شات غير خاص.", update.chatId))
-            return
-        }
-        if (contacts.ownerTelegramId.isBlank()) {
-            log.add(LogEntry(System.currentTimeMillis(), "البوت مستني ربط المالك", "لازم تدخل Telegram ID من إعدادات Vigil قبل استقبال الأوامر.", update.senderId))
-            return
-        }
-        if (!contacts.canCommand(update.senderId)) {
-            log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", "تم رفض الأمر /$commandName من حساب غير موثوق.", update.senderId))
-            return
+        when (com.deeper.vigil.security.TelegramAuthPolicy.decide(
+            contacts.ownerTelegramId, update.senderId, update.isPrivateChat,
+        )) {
+            com.deeper.vigil.security.TelegramAuthPolicy.Decision.REJECT_GROUP_CHAT -> {
+                log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", "تم رفض الأمر /$commandName من شات غير خاص.", update.chatId))
+                return
+            }
+            com.deeper.vigil.security.TelegramAuthPolicy.Decision.REJECT_NO_OWNER -> {
+                log.add(LogEntry(System.currentTimeMillis(), "البوت مستني ربط المالك", "لازم تدخل Telegram ID من إعدادات Vigil قبل استقبال الأوامر.", update.senderId))
+                return
+            }
+            com.deeper.vigil.security.TelegramAuthPolicy.Decision.REJECT_NON_OWNER -> {
+                log.add(LogEntry(System.currentTimeMillis(), "أمر من رقم مش موثوق", "تم رفض الأمر /$commandName من حساب غير موثوق.", update.senderId))
+                return
+            }
+            com.deeper.vigil.security.TelegramAuthPolicy.Decision.ALLOW -> Unit
         }
         val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
             .getOrElse { "حصل خطأ: ${it.message}" }

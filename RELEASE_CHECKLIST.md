@@ -43,3 +43,5 @@ Never commit keystores, passwords, bot tokens, SMTP credentials, or the full fin
 - [ ] 1.0.14: verify /lost bundle and /msg set/clear; /history shows encrypted entries with maps links; clear works in Control.
 - [ ] 1.0.14: export settings, import on a fresh install with correct passphrase; wrong passphrase and tampered file rejected with no partial apply.
 - [ ] 1.0.14: verify capture arming and service-mode behavior match 1.0.11 (1.0.12 reverted); bot stays responsive screen-off in the owner's chosen mode.
+- [ ] SMS fallback: airplane-mode critical alert (SIM/break-in) texts owner + phone contacts once; ordinary alert does not; 6th critical alert in a day does not text; toggle off and permission denied both stop SMS.
+- [ ] SMS secret rotation: old secret command rejected, new secret works; secret not visible in Settings after the one-time dialog.
