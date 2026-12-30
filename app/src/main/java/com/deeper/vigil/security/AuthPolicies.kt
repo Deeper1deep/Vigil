@@ -12,8 +12,8 @@ object TelegramAuthPolicy {
     enum class Decision { ALLOW, REJECT_GROUP_CHAT, REJECT_NO_OWNER, REJECT_NON_OWNER }
 
     /**
-     * [controllerIds] are people the owner promoted with /add; they may command like
-     * the owner except for owner-only commands (wipe, /add), which the handler gates.
+     * [controllerIds] are people the owner promoted by owner; they may command like
+     * the owner except for owner-only commands (sensitive paths), which the handler gates.
      * A group chat is only a venue: it must be an added group ([trustedGroupIds]) AND
      * the sender must still be the owner or a controller — group membership alone
      * grants nothing.
@@ -56,7 +56,7 @@ object SmsCommandPolicy {
         seenFingerprints: Set<String>,
         controllerDigits: List<String> = emptyList(),
     ): Decision = when {
-        // Owner's number, or a phone the owner promoted with /add. The secret below
+        // Owner's number, or a phone the owner promoted by the owner. The secret below
         // is still required from everyone; a known number alone is not authentication.
         !sameNumber(senderDigits, ownerDigits) &&
             controllerDigits.none { sameNumber(senderDigits, it) } ->

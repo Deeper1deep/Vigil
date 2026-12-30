@@ -12,11 +12,11 @@ data class TrustedContact(
     val label: String,
     val channel: ContactChannel,
     /**
-     * True only for contacts the owner promoted with the hidden /add command: they may
+     * True only for contacts the owner promoted with the owner promotion: they may
      * send bot commands (Telegram) or SMS commands (phone, still secret-gated), not just
      * receive alerts. For a group chat id (negative) it means commands are accepted
      * inside that group — still only from the owner or a canControl person, never from
-     * the whole group. Wipe and /add stay owner-only regardless.
+     * the whole group. Sensitive paths stay owner-only regardless.
      */
     val canControl: Boolean = false,
 )
@@ -25,7 +25,7 @@ data class TrustedContact(
  * The people who get the alerts, and the subset of them who can command the bot.
  *
  * - A Telegram contact gets the alerts; only one with [TrustedContact.canControl]
- *   (added by the owner with the hidden /add command) can also send commands.
+ *   (added by the owner with the owner promotion) can also send commands.
  * - An email contact gets the alerts only.
  * - Removing someone takes every permission away at once, because the command check
  *   and the alert list both read this one list.
@@ -111,7 +111,7 @@ class TrustedContacts(context: Context) {
 
     /**
      * Who may send bot commands: the owner, plus Telegram contacts the owner promoted
-     * with /add (canControl). A group contact (negative id) never matches a sender id,
+     * by owner promotion. A group contact (negative id) never matches a sender id,
      * so being in an added group grants nobody anything by itself.
      */
     fun canCommand(senderId: String): Boolean {
@@ -123,7 +123,7 @@ class TrustedContacts(context: Context) {
         }
     }
 
-    /** The owner alone. Wipe, /add and other sensitive paths check this, not canCommand. */
+    /** The owner alone. Sensitive paths check this, not canCommand. */
     fun isOwner(senderId: String): Boolean {
         val clean = senderId.trim().removePrefix("@")
         return clean.isNotEmpty() && clean == ownerTelegramId
@@ -141,7 +141,7 @@ class TrustedContacts(context: Context) {
         .map { it.value }
         .toSet()
 
-    /** Digits of phone contacts promoted with /add; SMS commands still need the secret. */
+    /** Digits of phone contacts promoted by owner; SMS commands still need the secret. */
     fun controllerPhoneDigits(): List<String> = list()
         .filter { it.channel == ContactChannel.PHONE && it.canControl }
         .map { it.value.filter { ch -> ch.isDigit() } }

@@ -27,7 +27,7 @@ object CommandHandler {
 
     /**
      * [isOwner] is the one identity distinction the handler itself needs: controllers
-     * added with /add run normal commands, but wipe and /add are owner-only, and both
+     * promoted contacts run normal commands, but sensitive paths are owner-only, and both
      * are private-chat-only ([isPrivateChat]) so they can never fire from a group.
      * Callers authenticate the sender first; defaults are the restrictive ones.
      */
@@ -170,7 +170,7 @@ object CommandHandler {
 
             "wipe" -> {
                 if (!isOwner || !isPrivateChat) {
-                    // Hidden like /add: a controller (or anyone in a group) learns
+                    // A controller (or anyone in a group) learns
                     // nothing, and the owner hears about the attempt.
                     log(context, "محاولة مسح من غير المالك", "اترفضت محاولة مسح من $actor", actor)
                     return "أمر مش معروف: /wipe\nابعت /help عشان تشوف الأوامر."
@@ -287,7 +287,7 @@ object CommandHandler {
     }
 
     /**
-     * /add <telegramId|-groupId|+phone> [label...] — hidden, owner-only, private-only.
+     * Owner-only, private-only contact promotion.
      * Promotes someone from alerts-only to controller: they can then run normal bot
      * commands (or SMS commands from that number, still secret-gated). A negative id
      * adds a group as a venue + alert target; inside it only the owner/controllers

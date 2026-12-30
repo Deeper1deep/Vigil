@@ -14,8 +14,7 @@ import java.net.URL
 /**
  * Long polling against the Telegram Bot API.
  *
- * Commands are accepted from the owner and from controllers he added with the hidden
- * /add command, in a private chat — or inside a group he added, where the sender is
+ * Commands are accepted from the owner and from controllers he added with owner promotion, in a private chat — or inside a group he added, where the sender is
  * still checked the same way (group membership alone grants nothing). Anyone else is
  * logged and ignored. The one exception is /id, which anyone may send anywhere: it
  * only echoes back the chat id and the sender's own id, which is how the owner finds
@@ -125,7 +124,7 @@ class TelegramBot(private val context: Context, private val token: String) {
         if (text.isNullOrBlank() || !text.startsWith("/")) return
         val commandName = text.trim().substringBefore(" ").take(32)
 
-        // /id is a utility, hidden from menu/help like /add and wipe: anyone, any chat.
+        // Utility command: anyone, any chat.
         if (commandName.removePrefix("/").substringBefore("@").lowercase() == "id" &&
             update.callbackData == null
         ) {
@@ -260,7 +259,7 @@ class TelegramBot(private val context: Context, private val token: String) {
         }
     }
 
-    /** Quick-action buttons under the command list. Wipe, /add and /id are never buttons. */
+    /** Quick-action buttons under the command list. Sensitive commands are never buttons. */
     private fun mainKeyboard(): JSONObject {
         fun button(label: String, command: String) =
             JSONObject().put("text", label).put("callback_data", command)
@@ -290,9 +289,9 @@ class TelegramBot(private val context: Context, private val token: String) {
     }
 
     /**
-     * Publishes the bot command menu shown in Telegram. Wipe, /add and /id are
+     * Publishes the bot command menu shown in Telegram. Sensitive commands are
      * deliberately NOT listed: the menu is visible to anyone who opens the bot, and
-     * they stay hidden (typed manually only; wipe/add owner-only, /id for anyone).
+     * they are typed manually only.
      */
     private fun publishCommands() {
         val commands = JSONArray()
@@ -350,7 +349,7 @@ class TelegramBot(private val context: Context, private val token: String) {
     }
 
     companion object {
-        // Telegram menu commands (Latin names only). Wipe, /add and /id are absent.
+        // Telegram menu commands (Latin names only).
         // Typing /اوامر in chat shows the same list in Arabic.
         val MENU_COMMANDS: List<Pair<String, String>> = listOf(
             "commands" to "قائمة الأوامر",
