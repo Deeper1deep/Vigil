@@ -30,16 +30,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deeper.vigil.security.PermissionSnapshot
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.tween
 import com.deeper.vigil.ui.BottomNav
-import com.deeper.vigil.ui.VigilBackground
+import com.deeper.vigil.ui.ComingSoon
 import com.deeper.vigil.ui.ControlScreen
 import com.deeper.vigil.ui.HomeScreen
-import com.deeper.vigil.ui.LocationScreen
 import com.deeper.vigil.ui.LogScreen
 import com.deeper.vigil.ui.OnboardingScreen
 import com.deeper.vigil.ui.SettingsScreen
@@ -65,16 +59,13 @@ class MainActivity : ComponentActivity() {
         // The whole window, every screen: settings show the bot token, the SMS secret and
         // contacts, and the lock screen shows the owner's number. None of it belongs in a
         // screenshot, a screen recording, or the Recents thumbnail.
-        // Preview is a UI trial with no data and no permissions: no FLAG_SECURE, so the
-        // owner can screenshot it, and no lock code or onboarding in the way.
         val isPreview = BuildConfig.APPLICATION_ID.endsWith(".preview")
         if (!isPreview) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
         // Every start reconciles the icon with the saved choice, so an update or a crash can never
         // leave the phone with no icon and no way back in.
-        // Preview has no icon-hiding/entry notification: never touch components there.
-        if (!isPreview) com.deeper.vigil.security.LauncherControl.apply(this)
+        com.deeper.vigil.security.LauncherControl.apply(this)
         setContent {
             VigilTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -228,19 +219,14 @@ object AppSession {
 @Composable
 private fun VigilApp() {
     val context = LocalContext.current
-    val isPreview = BuildConfig.APPLICATION_ID.endsWith(".preview")
-    // Preview declares no permissions; a default snapshot is the honest state and
-    // avoids probing device-admin/policy services for a UI trial.
-    var snapshot by remember {
-        mutableStateOf(if (isPreview) PermissionSnapshot() else PermissionSnapshot.read(context))
-    }
+    var snapshot by remember { mutableStateOf(PermissionSnapshot.read(context)) }
     var showOnboarding by rememberSaveable { mutableStateOf(!snapshot.complete && !BuildConfig.APPLICATION_ID.endsWith(".preview")) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && !isPreview) {
+            if (event == Lifecycle.Event.ON_RESUME) {
                 snapshot = PermissionSnapshot.read(context)
             }
         }
@@ -249,10 +235,6 @@ private fun VigilApp() {
     }
 
     LaunchedEffect(Unit) {
-        // Preview is UI-only with zero permissions: scheduling WorkManager network-
-        // constrained work (needs ACCESS_NETWORK_STATE) or starting/arming any
-        // foreground service there crashes the trial. Real app path unchanged.
-        if (isPreview) return@LaunchedEffect
         com.deeper.vigil.evidence.EvidenceDeliveryScheduler.ensureScheduled(context)
         if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
         // A camera/microphone foreground service can only be created while the owner is
@@ -270,8 +252,7 @@ private fun VigilApp() {
     }
 
     Surface(Modifier.fillMaxSize(), color = VigilColors.Bg) {
-      VigilBackground {
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().background(VigilColors.Bg)) {
             Column(Modifier.weight(1f)) {
                 if (showOnboarding) {
                     OnboardingScreen(
@@ -280,20 +261,11 @@ private fun VigilApp() {
                         onDone = { showOnboarding = false },
                     )
                 } else {
-                  AnimatedContent(
-                    targetState = tab,
-                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
-                    label = "tab",
-                  ) { currentTab ->
-                    when (currentTab) {
+                    when (tab) {
                         0 -> HomeScreen(
                             snapshot = snapshot,
-                            // Preview gear goes to Settings tab, never onboarding/permission asks.
-                            onOpenSetup = { if (isPreview) tab = 4 else showOnboarding = true },
+                            onOpenSetup = { showOnboarding = true },
                             onQuickAction = { index ->
-                                // Ring/lock/location/dead-mode all need permissions or
-                                // device admin the preview deliberately does not have.
-                                if (isPreview) return@HomeScreen
                                 val settings = VigilSettings(context)
                                 when (index) {
                                     0 -> com.deeper.vigil.security.CommandHandler.startRing(context)
@@ -324,19 +296,51 @@ private fun VigilApp() {
                                 }
                             },
                         )
-                        1 -> LocationScreen()
+                        1 -> {
+                            // Dispatch once per visit to this tab, never during composition:
+                            // recomposition would otherwise spam a new alert every redraw.
+                            androidx.compose.runtime.LaunchedEffect(Unit) {
+                                AlertDispatcher.dispatch(
+                                    context,
+                                    "طلب الموقع",
+                                    com.deeper.vigil.location.LocationHelper.describe(
+                                        com.deeper.vigil.location.LocationHelper.lastKnown(context)
+                                    ),
+                                    "انت",
+                                )
+                            }
+                            val locationHistory = remember {
+                                runCatching {
+                                    com.deeper.vigil.data.EventLog(context).list()
+                                        .filter { it.title.contains("موقع") }
+                                        .take(20)
+                                }.getOrDefault(emptyList())
+                            }
+                            Column(Modifier.padding(16.dp)) {
+                                Text(
+                                    "اتبعت طلب الموقع. النتيجة هتوصلك على تيليجرام والإيميل.",
+                                    color = VigilColors.Text,
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Text("آخر المواقع المسجلة", color = VigilColors.TextSecondary)
+                                if (locationHistory.isEmpty()) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Text("مفيش مواقع متسجلة لسه.", color = VigilColors.TextTertiary)
+                                }
+                                locationHistory.forEach { entry ->
+                                    Spacer(Modifier.height(8.dp))
+                                    Text(entry.title, color = VigilColors.Text)
+                                    Text(entry.detail, color = VigilColors.TextTertiary)
+                                }
+                            }
+                        }
                         2 -> LogScreen()
                         3 -> ControlScreen()
-                        else -> SettingsScreen(
-                            snapshot,
-                            onOpenSetup = { if (!isPreview) showOnboarding = true },
-                        )
+                        else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })
                     }
-                  }
                 }
             }
             BottomNav(selected = tab, onSelect = { tab = it })
         }
-      }
     }
 }
