@@ -44,7 +44,14 @@ class VigilService : Service() {
         super.onCreate()
         alive = true
         VigilSettings(this).serviceStartedAt = System.currentTimeMillis()
-        val mode = VigilSettings(this).serviceMode
+        val settings = VigilSettings(this)
+        // Telegram long-polling needs a persistent foreground service. Silent and scheduled
+        // modes are best-effort only and are routinely stopped by Android/OEM battery policy.
+        val mode = if (settings.telegramBotToken.isNotBlank()) {
+            com.deeper.vigil.data.ServiceMode.VISIBLE
+        } else {
+            settings.serviceMode
+        }
         if (mode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
             // Nothing long-running in this mode: the heartbeat does the polling instead.
             com.deeper.vigil.security.HeartbeatReceiver.schedule(this)
@@ -237,7 +244,9 @@ class VigilService : Service() {
             stopSelf(startId)
             return START_NOT_STICKY
         }
-        if (VigilSettings(this).serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED) {
+        if (VigilSettings(this).telegramBotToken.isBlank() &&
+            VigilSettings(this).serviceMode == com.deeper.vigil.data.ServiceMode.SCHEDULED
+        ) {
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -395,7 +404,10 @@ class VigilService : Service() {
 
         fun start(context: Context): Boolean {
             val intent = Intent(context, VigilService::class.java)
-            val visible = VigilSettings(context).serviceMode == com.deeper.vigil.data.ServiceMode.VISIBLE
+            val settings = VigilSettings(context)
+            // Keep Telegram polling in foreground mode even if the saved preference is SILENT.
+            val visible = settings.telegramBotToken.isNotBlank() ||
+                settings.serviceMode == com.deeper.vigil.data.ServiceMode.VISIBLE
             return runCatching {
                 // Only the visible mode promises a foreground notification. Starting a foreground
                 // service and then not calling startForeground crashes the app on Android 8+.
