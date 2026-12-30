@@ -133,7 +133,7 @@ class DeadModeActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_DEAD_MODE_OFF = "com.deeper.vigil.DEAD_MODE_OFF"
-        const val INTERNAL_BROADCAST_PERMISSION = "com.deeper.vigil.permission.INTERNAL_BROADCAST"
+        val INTERNAL_BROADCAST_PERMISSION = com.deeper.vigil.BuildConfig.APPLICATION_ID + ".permission.INTERNAL_BROADCAST"
         private const val MAX_RELAUNCHES = 40
     }
 }

@@ -83,6 +83,7 @@ versionCode = 16
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {
