@@ -138,7 +138,12 @@ class TelegramBot(private val context: Context, private val token: String) {
             .getOrElse { "حصل خطأ: ${it.message}" }
         update.callbackId?.let { runCatching { answerCallback(it) } }
         val showButtons = commandName.removePrefix("/") in setOf("help", "start", "commands", "اوامر", "أوامر")
-        val delivered = runCatching { sendMessage(update.chatId, reply, buttons = showButtons) }.getOrDefault(false)
+        // Every reply wears the same style; the command list already has its own layout.
+        val styled = if (showButtons) reply else {
+            val (emoji, title) = BotStyle.forCommand(commandName)
+            BotStyle.wrap(emoji, title, reply)
+        }
+        val delivered = runCatching { sendMessage(update.chatId, styled, buttons = showButtons) }.getOrDefault(false)
         if (!delivered) {
             log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", "فشل إرسال رد الأمر /$commandName؛ تم حذف الوسائط السرية من السجل.", update.chatId))
         }

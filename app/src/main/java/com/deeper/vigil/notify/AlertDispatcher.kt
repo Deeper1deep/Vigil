@@ -209,7 +209,7 @@ object AlertDispatcher {
                         targetKey in item.telegramPermanentlyFailedTargets -> everyTargetDelivered = false
                         else -> {
                             try {
-                                sendTelegram(token, chatId, "${item.title}\n${item.detail}")
+                                sendTelegram(token, chatId, com.deeper.vigil.net.BotStyle.wrap("🚨", item.title, item.detail))
                                 queue.markTelegramTargetDelivered(item, targetKey)
                             } catch (error: Exception) {
                                 everyTargetDelivered = false
