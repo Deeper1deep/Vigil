@@ -939,6 +939,9 @@ class CaptureService : Service() {
          * (or from a notification tap), never from a lock-screen background trigger.
          */
         fun arm(context: Context): Boolean {
+            // Preview has no camera/mic/FGS permissions; startForeground(camera|mic)
+            // inside the service would throw SecurityException and crash the trial.
+            if (context.packageName.endsWith(".preview")) return false
             val settings = VigilSettings(context)
             if (!settings.dualCameraEvidenceEnabled) return false
             sweepStaleCaptureFiles(context)
@@ -967,6 +970,7 @@ class CaptureService : Service() {
          * run the whole sequence, never just a leftover pending subset.
          */
         fun start(context: Context, force: Boolean = false, fullPlan: Boolean = false) {
+            if (context.packageName.endsWith(".preview")) return
             // A killed sequence's remaining steps join the pending set first, so neither
             // the pending-subset path nor the queue-full-plan fallback can lose them or
             // re-capture steps that already completed.

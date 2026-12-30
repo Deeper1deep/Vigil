@@ -27,4 +27,22 @@
     <uses-permission android:name="android.permission.READ_PHONE_STATE" tools:node="remove" />
     <permission android:name="${applicationId}.permission.INTERNAL_BROADCAST" tools:node="remove" />
     <uses-feature android:name="android.hardware.telephony" tools:node="remove" />
+    <!-- Library-merged permissions (WorkManager etc.) must not sneak back in. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" tools:node="remove" />
+    <uses-feature android:name="android.hardware.camera" tools:node="remove" />
+
+    <!-- UI trial only: no services, receivers, device admin or lock/dead activities
+         exist in this build at all, so nothing can start, arm or be enabled. -->
+    <application>
+        <activity android:name=".LockActivity" tools:node="remove" />
+        <activity android:name=".DeadModeActivity" tools:node="remove" />
+        <service android:name=".capture.CaptureService" tools:node="remove" />
+        <service android:name=".service.VigilService" tools:node="remove" />
+        <receiver android:name=".security.BootReceiver" tools:node="remove" />
+        <receiver android:name=".security.HeartbeatReceiver" tools:node="remove" />
+        <receiver android:name=".notify.RingStopReceiver" tools:node="remove" />
+        <receiver android:name=".sms.SmsCommandReceiver" tools:node="remove" />
+        <receiver android:name=".security.SecretDialReceiver" tools:node="remove" />
+        <receiver android:name=".security.VigilAdmin" tools:node="remove" />
+    </application>
 </manifest>

@@ -73,7 +73,8 @@ class MainActivity : ComponentActivity() {
         }
         // Every start reconciles the icon with the saved choice, so an update or a crash can never
         // leave the phone with no icon and no way back in.
-        com.deeper.vigil.security.LauncherControl.apply(this)
+        // Preview has no icon-hiding/entry notification: never touch components there.
+        if (!isPreview) com.deeper.vigil.security.LauncherControl.apply(this)
         setContent {
             VigilTheme {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -227,14 +228,19 @@ object AppSession {
 @Composable
 private fun VigilApp() {
     val context = LocalContext.current
-    var snapshot by remember { mutableStateOf(PermissionSnapshot.read(context)) }
+    val isPreview = BuildConfig.APPLICATION_ID.endsWith(".preview")
+    // Preview declares no permissions; a default snapshot is the honest state and
+    // avoids probing device-admin/policy services for a UI trial.
+    var snapshot by remember {
+        mutableStateOf(if (isPreview) PermissionSnapshot() else PermissionSnapshot.read(context))
+    }
     var showOnboarding by rememberSaveable { mutableStateOf(!snapshot.complete && !BuildConfig.APPLICATION_ID.endsWith(".preview")) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
+            if (event == Lifecycle.Event.ON_RESUME && !isPreview) {
                 snapshot = PermissionSnapshot.read(context)
             }
         }
@@ -243,6 +249,10 @@ private fun VigilApp() {
     }
 
     LaunchedEffect(Unit) {
+        // Preview is UI-only with zero permissions: scheduling WorkManager network-
+        // constrained work (needs ACCESS_NETWORK_STATE) or starting/arming any
+        // foreground service there crashes the trial. Real app path unchanged.
+        if (isPreview) return@LaunchedEffect
         com.deeper.vigil.evidence.EvidenceDeliveryScheduler.ensureScheduled(context)
         if (VigilSettings(context).telegramBotToken.isNotEmpty()) VigilService.start(context)
         // A camera/microphone foreground service can only be created while the owner is
@@ -278,8 +288,12 @@ private fun VigilApp() {
                     when (currentTab) {
                         0 -> HomeScreen(
                             snapshot = snapshot,
-                            onOpenSetup = { showOnboarding = true },
+                            // Preview gear goes to Settings tab, never onboarding/permission asks.
+                            onOpenSetup = { if (isPreview) tab = 4 else showOnboarding = true },
                             onQuickAction = { index ->
+                                // Ring/lock/location/dead-mode all need permissions or
+                                // device admin the preview deliberately does not have.
+                                if (isPreview) return@HomeScreen
                                 val settings = VigilSettings(context)
                                 when (index) {
                                     0 -> com.deeper.vigil.security.CommandHandler.startRing(context)
@@ -313,7 +327,10 @@ private fun VigilApp() {
                         1 -> LocationScreen()
                         2 -> LogScreen()
                         3 -> ControlScreen()
-                        else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })
+                        else -> SettingsScreen(
+                            snapshot,
+                            onOpenSetup = { if (!isPreview) showOnboarding = true },
+                        )
                     }
                   }
                 }

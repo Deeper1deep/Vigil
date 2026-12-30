@@ -427,6 +427,8 @@ class VigilService : Service() {
         private const val EXTRA_SIM_STATE = "ss"
 
         fun start(context: Context): Boolean {
+            // Preview declares no FGS permissions; starting would crash inside the service.
+            if (context.packageName.endsWith(".preview")) return false
             val intent = Intent(context, VigilService::class.java)
             val visible = VigilSettings(context).serviceMode == com.deeper.vigil.data.ServiceMode.VISIBLE
             return runCatching {

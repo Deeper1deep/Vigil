@@ -41,20 +41,29 @@ object EvidenceDeliveryScheduler {
         .build()
 
     fun ensureScheduled(context: Context) {
-        val request = PeriodicWorkRequestBuilder<EvidenceDeliveryWorker>(15, TimeUnit.MINUTES)
-            .setConstraints(networkConstraints())
-            .build()
-        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
-            PERIODIC_WORK,
-            ExistingPeriodicWorkPolicy.KEEP,
-            request,
-        )
+        // Best-effort: enqueueing network-constrained work touches ConnectivityManager
+        // (ACCESS_NETWORK_STATE). A build without it (preview) must not crash on open;
+        // the foreground-service ticker remains the primary delivery path.
+        if (context.packageName.endsWith(".preview")) return
+        runCatching {
+            val request = PeriodicWorkRequestBuilder<EvidenceDeliveryWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(networkConstraints())
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                PERIODIC_WORK,
+                ExistingPeriodicWorkPolicy.KEEP,
+                request,
+            )
+        }
     }
 
     fun enqueueNow(context: Context) {
-        val request = OneTimeWorkRequestBuilder<EvidenceDeliveryWorker>()
-            .setConstraints(networkConstraints())
-            .build()
-        WorkManager.getInstance(context.applicationContext).enqueue(request)
+        if (context.packageName.endsWith(".preview")) return
+        runCatching {
+            val request = OneTimeWorkRequestBuilder<EvidenceDeliveryWorker>()
+                .setConstraints(networkConstraints())
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueue(request)
+        }
     }
 }

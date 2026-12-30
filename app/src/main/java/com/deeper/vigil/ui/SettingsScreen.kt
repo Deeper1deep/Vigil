@@ -86,7 +86,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     val smsPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { smsReady = hasSms(context) }
-    var diag by remember { mutableStateOf(Diagnostics.report(context)) }
+    var diag by remember { mutableStateOf(runCatching { Diagnostics.report(context) }.getOrDefault("")) }
     var mode by remember { mutableStateOf(settings.serviceMode) }
     var dualEvidenceEnabled by remember { mutableStateOf(settings.dualCameraEvidenceEnabled) }
     // Charger alerts live in the same prefs file VigilSettings uses; the
@@ -191,7 +191,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                         if (settings.telegramBotToken.isNotEmpty()) {
                             VigilService.start(context)
                         }
-                        diag = Diagnostics.report(context)
+                        diag = runCatching { Diagnostics.report(context) }.getOrDefault(diag)
                     }.onFailure { error ->
                         transferStatus = (error as? SettingsTransferException)?.message
                             ?: "تعذر الاستيراد: ${error.message ?: "خطأ غير معروف"}"
@@ -784,7 +784,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 Spacer(Modifier.height(8.dp))
                 Text(diag, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(8.dp))
-                PrimaryButton(text = "حدّث التشخيص", onClick = { diag = Diagnostics.report(context) })
+                PrimaryButton(text = "حدّث التشخيص", onClick = { diag = runCatching { Diagnostics.report(context) }.getOrDefault(diag) })
                 Spacer(Modifier.height(8.dp))
                 PrimaryButton(text = "ابعت تنبيه تجريبي", onClick = {
                     com.deeper.vigil.notify.AlertDispatcher.dispatch(
