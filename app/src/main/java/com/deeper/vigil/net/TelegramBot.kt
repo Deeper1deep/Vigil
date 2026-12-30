@@ -116,7 +116,9 @@ class TelegramBot(private val context: Context, private val token: String) {
             settings.ownerChatId = update.chatId
         }
 
-        val text = update.text
+        // Inline-button taps arrive as callback queries; they run the same owner
+        // commands, through the same private-chat + owner checks below.
+        val text = update.text ?: update.callbackData?.let { "/$it" }
         if (text.isNullOrBlank() || !text.startsWith("/")) return
         val commandName = text.trim().substringBefore(" ").take(32)
 
@@ -134,7 +136,9 @@ class TelegramBot(private val context: Context, private val token: String) {
         }
         val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
             .getOrElse { "حصل خطأ: ${it.message}" }
-        val delivered = runCatching { sendMessage(update.chatId, reply) }.getOrDefault(false)
+        update.callbackId?.let { runCatching { answerCallback(it) } }
+        val showButtons = commandName.removePrefix("/") in setOf("help", "start", "commands", "اوامر", "أوامر")
+        val delivered = runCatching { sendMessage(update.chatId, reply, buttons = showButtons) }.getOrDefault(false)
         if (!delivered) {
             log.add(LogEntry(System.currentTimeMillis(), "الرد مابعتش", "فشل إرسال رد الأمر /$commandName؛ تم حذف الوسائط السرية من السجل.", update.chatId))
         }
@@ -146,6 +150,8 @@ class TelegramBot(private val context: Context, private val token: String) {
         val chatId: String,
         val text: String?,
         val isPrivateChat: Boolean,
+        val callbackId: String? = null,
+        val callbackData: String? = null,
     )
 
     private fun getUpdates(offset: Long, timeoutSeconds: Int = 25): List<Update> {
@@ -162,6 +168,21 @@ class TelegramBot(private val context: Context, private val token: String) {
             val item = result.getJSONObject(i)
             // An update with no message (a channel post, an edit) still has an id, and the offset
             // has to move past it or it would pin the offset and block every later command.
+            val callback = item.optJSONObject("callback_query")
+            if (callback != null) {
+                val cbFrom = callback.optJSONObject("from")
+                val cbChat = callback.optJSONObject("message")?.optJSONObject("chat")
+                out += Update(
+                    updateId = item.optLong("update_id"),
+                    senderId = cbFrom?.optString("id") ?: "",
+                    chatId = cbChat?.optString("id") ?: "",
+                    text = null,
+                    isPrivateChat = cbChat?.optString("type") == "private",
+                    callbackId = callback.optString("id").takeIf { it.isNotEmpty() },
+                    callbackData = callback.optString("data").takeIf { it.isNotEmpty() },
+                )
+                continue
+            }
             val message = item.optJSONObject("message")
             val from = message?.optJSONObject("from")
             val chat = message?.optJSONObject("chat")
@@ -180,8 +201,10 @@ class TelegramBot(private val context: Context, private val token: String) {
         return out
     }
 
-    private fun sendMessage(chatId: String, text: String): Boolean {
-        val payload = JSONObject().put("chat_id", chatId).put("text", text).toString().toByteArray()
+    private fun sendMessage(chatId: String, text: String, buttons: Boolean = false): Boolean {
+        val body = JSONObject().put("chat_id", chatId).put("text", text)
+        if (buttons) body.put("reply_markup", mainKeyboard())
+        val payload = body.toString().toByteArray()
         val connection = (URL("https://api.telegram.org/bot$token/sendMessage").openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
@@ -199,6 +222,35 @@ class TelegramBot(private val context: Context, private val token: String) {
             JSONObject(body.ifEmpty { "{}" }).optBoolean("ok", false)
         } catch (error: Exception) {
             false
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    /** Quick-action buttons under the command list. Wipe is never a button. */
+    private fun mainKeyboard(): JSONObject {
+        fun button(label: String, command: String) =
+            JSONObject().put("text", label).put("callback_data", command)
+        val rows = JSONArray()
+            .put(JSONArray().put(button("الحالة", "status")).put(button("الموقع", "loc")))
+            .put(JSONArray().put(button("صورة", "photo")).put(button("فيديو", "video")).put(button("صوت", "audio")))
+            .put(JSONArray().put(button("رنة", "ring")).put(button("قفل", "lock")))
+            .put(JSONArray().put(button("وضع الضياع", "lost")).put(button("سجل الموقع", "history")))
+        return JSONObject().put("inline_keyboard", rows)
+    }
+
+    private fun answerCallback(callbackId: String) {
+        val payload = JSONObject().put("callback_query_id", callbackId).toString().toByteArray()
+        val connection = (URL("https://api.telegram.org/bot$token/answerCallbackQuery").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { it.write(payload) }
+            connection.responseCode
         } finally {
             connection.disconnect()
         }
@@ -227,6 +279,23 @@ class TelegramBot(private val context: Context, private val token: String) {
             connection.responseCode
         } finally {
             connection.disconnect()
+        }
+        // Menu button next to the message box opens the command list.
+        val menuPayload = JSONObject()
+            .put("menu_button", JSONObject().put("type", "commands"))
+            .toString().toByteArray()
+        val menu = (URL("https://api.telegram.org/bot$token/setChatMenuButton").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            menu.outputStream.use { it.write(menuPayload) }
+            menu.responseCode
+        } finally {
+            menu.disconnect()
         }
     }
 
