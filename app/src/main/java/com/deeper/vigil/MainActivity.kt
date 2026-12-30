@@ -30,7 +30,13 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deeper.vigil.security.PermissionSnapshot
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import com.deeper.vigil.ui.BottomNav
+import com.deeper.vigil.ui.VigilBackground
 import com.deeper.vigil.ui.ControlScreen
 import com.deeper.vigil.ui.HomeScreen
 import com.deeper.vigil.ui.LocationScreen
@@ -247,7 +253,8 @@ private fun VigilApp() {
     }
 
     Surface(Modifier.fillMaxSize(), color = VigilColors.Bg) {
-        Column(Modifier.fillMaxSize().background(VigilColors.Bg)) {
+      VigilBackground {
+        Column(Modifier.fillMaxSize()) {
             Column(Modifier.weight(1f)) {
                 if (showOnboarding) {
                     OnboardingScreen(
@@ -256,7 +263,12 @@ private fun VigilApp() {
                         onDone = { showOnboarding = false },
                     )
                 } else {
-                    when (tab) {
+                  AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) },
+                    label = "tab",
+                  ) { currentTab ->
+                    when (currentTab) {
                         0 -> HomeScreen(
                             snapshot = snapshot,
                             onOpenSetup = { showOnboarding = true },
@@ -296,9 +308,11 @@ private fun VigilApp() {
                         3 -> ControlScreen()
                         else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })
                     }
+                  }
                 }
             }
             BottomNav(selected = tab, onSelect = { tab = it })
         }
+      }
     }
 }

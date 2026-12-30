@@ -205,10 +205,10 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
+            .padding(horizontal = 16.dp)
     ) {
         Spacer(Modifier.height(10.dp))
-        Text("الإعدادات", color = VigilColors.Text, style = MaterialTheme.typography.titleLarge)
+        ScreenHeader("الإعدادات")
         Spacer(Modifier.height(14.dp))
 
         VigilCard(Modifier.fillMaxWidth()) {

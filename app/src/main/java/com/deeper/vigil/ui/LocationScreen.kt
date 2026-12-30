@@ -63,10 +63,10 @@ fun LocationScreen() {
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(10.dp))
-        Text("الموقع", color = VigilColors.Text, style = MaterialTheme.typography.titleLarge)
+        ScreenHeader("الموقع")
         Spacer(Modifier.height(14.dp))
 
         VigilCard(Modifier.fillMaxWidth()) {

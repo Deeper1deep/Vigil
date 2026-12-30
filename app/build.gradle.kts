@@ -32,6 +32,7 @@ versionCode = 16
         versionName = "1.0.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["devLauncher"] = "false"
+        manifestPlaceholders["appLabel"] = "Vigil"
     }
 
     signingConfigs {
@@ -60,6 +61,16 @@ versionCode = 16
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+        // Preview: same code/design, different package + debug signature, so the owner can
+        // install it side-by-side with the real app and it can never overwrite it.
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            manifestPlaceholders["appLabel"] = "Vigil Preview"
         }
     }
 
