@@ -28,10 +28,11 @@ android {
         applicationId = "com.deeper.vigil"
         minSdk = 26
         targetSdk = 34
-versionCode = 15
-        versionName = "1.0.14"
+versionCode = 16
+        versionName = "1.0.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         manifestPlaceholders["devLauncher"] = "false"
+        manifestPlaceholders["appLabel"] = "Vigil"
     }
 
     signingConfigs {
@@ -61,6 +62,16 @@ versionCode = 15
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
+        // Preview: same code/design, different package + debug signature, so the owner can
+        // install it side-by-side with the real app and it can never overwrite it.
+        create("preview") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".preview"
+            versionNameSuffix = "-preview"
+            isDebuggable = false
+            signingConfig = signingConfigs.getByName("debug")
+            manifestPlaceholders["appLabel"] = "Vigil Preview"
+        }
     }
 
     compileOptions {
@@ -72,6 +83,7 @@ versionCode = 15
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
         resources {

@@ -14,9 +14,11 @@ import java.net.URL
 /**
  * Long polling against the Telegram Bot API.
  *
- * Commands are accepted only from the owner, and only in a private one-to-one chat. A group or a
- * channel is refused outright, because a reply there would show the phone's location and status
- * to everyone in it. Anyone else is logged and ignored.
+ * Commands are accepted from the owner and from controllers he added with owner promotion, in a private chat — or inside a group he added, where the sender is
+ * still checked the same way (group membership alone grants nothing). Anyone else is
+ * logged and ignored. The one exception is /id, which anyone may send anywhere: it
+ * only echoes back the chat id and the sender's own id, which is how the owner finds
+ * a group's id to add it.
  */
 class TelegramBot(private val context: Context, private val token: String) {
 
@@ -122,8 +124,22 @@ class TelegramBot(private val context: Context, private val token: String) {
         if (text.isNullOrBlank() || !text.startsWith("/")) return
         val commandName = text.trim().substringBefore(" ").take(32)
 
+        // Utility command: anyone, any chat.
+        if (commandName.removePrefix("/").substringBefore("@").lowercase() == "id" &&
+            update.callbackData == null
+        ) {
+            val reply = "🆔 المعرفات:\n" +
+                "ID الشات: ${update.chatId}\n" +
+                "ID حسابك: ${update.senderId}"
+            runCatching { sendMessage(update.chatId, reply) }
+            return
+        }
+
         when (com.deeper.vigil.security.TelegramAuthPolicy.decide(
             contacts.ownerTelegramId, update.senderId, update.isPrivateChat,
+            controllerIds = contacts.controllerTelegramIds(),
+            chatId = update.chatId,
+            trustedGroupIds = contacts.trustedGroupIds(),
         )) {
             com.deeper.vigil.security.TelegramAuthPolicy.Decision.REJECT_GROUP_CHAT -> {
                 log.add(LogEntry(System.currentTimeMillis(), "أمر من شات مش خاص", "تم رفض الأمر /$commandName من شات غير خاص.", update.chatId))
@@ -139,7 +155,13 @@ class TelegramBot(private val context: Context, private val token: String) {
             }
             com.deeper.vigil.security.TelegramAuthPolicy.Decision.ALLOW -> Unit
         }
-        val reply = runCatching { CommandHandler.handle(context, text, "تليجرام ${update.senderId}") }
+        val reply = runCatching {
+            CommandHandler.handle(
+                context, text, "تليجرام ${update.senderId}",
+                isOwner = contacts.isOwner(update.senderId),
+                isPrivateChat = update.isPrivateChat,
+            )
+        }
             .getOrElse { "حصل خطأ: ${it.message}" }
         update.callbackId?.let { runCatching { answerCallback(it) } }
         val showButtons = commandName.removePrefix("/") in setOf("help", "start", "commands", "اوامر", "أوامر")
@@ -237,7 +259,7 @@ class TelegramBot(private val context: Context, private val token: String) {
         }
     }
 
-    /** Quick-action buttons under the command list. Wipe is never a button. */
+    /** Quick-action buttons under the command list. Sensitive commands are never buttons. */
     private fun mainKeyboard(): JSONObject {
         fun button(label: String, command: String) =
             JSONObject().put("text", label).put("callback_data", command)
@@ -267,9 +289,9 @@ class TelegramBot(private val context: Context, private val token: String) {
     }
 
     /**
-     * Publishes the bot command menu shown in Telegram. The wipe command is deliberately
-     * NOT listed: the menu is visible to anyone who opens the bot, and wipe stays hidden
-     * (it still works when typed manually by the owner with its code).
+     * Publishes the bot command menu shown in Telegram. Sensitive commands are
+     * deliberately NOT listed: the menu is visible to anyone who opens the bot, and
+     * they are typed manually only.
      */
     private fun publishCommands() {
         val commands = JSONArray()
@@ -327,7 +349,7 @@ class TelegramBot(private val context: Context, private val token: String) {
     }
 
     companion object {
-        // Telegram menu commands (Latin names only). Wipe is deliberately absent.
+        // Telegram menu commands (Latin names only).
         // Typing /اوامر in chat shows the same list in Arabic.
         val MENU_COMMANDS: List<Pair<String, String>> = listOf(
             "commands" to "قائمة الأوامر",

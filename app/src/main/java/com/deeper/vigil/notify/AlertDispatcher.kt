@@ -28,6 +28,8 @@ object AlertDispatcher {
     private val executor = Executors.newSingleThreadExecutor()
 
     fun dispatch(context: Context, title: String, detail: String, actor: String = "التليفون") {
+        // Preview is a zero-permission UI trial: no alerts leave (or queue on) it.
+        if (context.packageName.endsWith(".preview")) return
         val appContext = context.applicationContext
         val now = System.currentTimeMillis()
         val log = EventLog(appContext)
@@ -123,10 +125,14 @@ object AlertDispatcher {
     }
 
     fun isOnline(context: Context): Boolean {
-        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return false
-        val network = manager.activeNetwork ?: return false
-        val caps = manager.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        // Without ACCESS_NETWORK_STATE (preview) these calls throw SecurityException.
+        return runCatching {
+            val manager = context.getSystemService(ConnectivityManager::class.java)
+                ?: return@runCatching false
+            val network = manager.activeNetwork ?: return@runCatching false
+            val caps = manager.getNetworkCapabilities(network) ?: return@runCatching false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }.getOrDefault(false)
     }
 
     /**

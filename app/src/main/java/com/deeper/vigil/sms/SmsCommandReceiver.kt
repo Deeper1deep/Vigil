@@ -14,8 +14,9 @@ import java.security.MessageDigest
 /**
  * The fallback when there is no data at all: a text message with "vigil <secret> <command>".
  *
- * Three things have to hold before anything runs: the text comes from the owner's number, it
- * carries the secret this installation generated, and it is fresh. A phone number alone is not
+ * Three things have to hold before anything runs: the text comes from the owner's number
+ * (or a number he promoted with /add), it carries the secret this installation
+ * generated, and it is fresh. A phone number alone is not
  * authentication, because a sender id can be spoofed. Remote wipe is refused over SMS entirely:
  * it is irreversible and a text message is the weakest channel the app has.
  */
@@ -77,9 +78,13 @@ class SmsCommandReceiver : BroadcastReceiver() {
             val seen = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty()
             // One pure decision for every rejection reason, in the original order:
             // owner number, freshness, secret, wipe refusal, replay.
+            val controllerDigits = runCatching {
+                com.deeper.vigil.data.TrustedContacts(context).controllerPhoneDigits()
+            }.getOrDefault(emptyList())
             when (com.deeper.vigil.security.SmsCommandPolicy.decide(
                 senderDigits = sender.filter { it.isDigit() },
                 ownerDigits = owner,
+                controllerDigits = controllerDigits,
                 ageMs = age,
                 candidateSecret = words[1],
                 storedSecret = secret,
@@ -149,7 +154,14 @@ class SmsCommandReceiver : BroadcastReceiver() {
             Thread({
                 try {
                     val answer = runCatching {
-                        CommandHandler.handle(appContext, command, "رسالة من $sender")
+                        CommandHandler.handle(
+                            appContext, command, "رسالة من $sender",
+                            // Only the owner's own number counts as owner (for /add);
+                            // a promoted controller number runs normal commands only.
+                            isOwner = com.deeper.vigil.security.SmsCommandPolicy
+                                .sameNumber(sender.filter { it.isDigit() }, owner),
+                            isPrivateChat = true,
+                        )
                     }.getOrElse { "حصل خطأ أثناء تنفيذ الأمر." }
                     reply(appContext, message, answer)
                 } finally {

@@ -45,6 +45,54 @@ class AuthPoliciesTest {
         )
     }
 
+    @Test fun controllerInPrivateChatIsAllowedStrangerIsNot() {
+        val controllers = setOf("77777")
+        assertEquals(
+            TelegramAuthPolicy.Decision.ALLOW,
+            TelegramAuthPolicy.decide("12345", "77777", isPrivateChat = true, controllerIds = controllers),
+        )
+        assertEquals(
+            TelegramAuthPolicy.Decision.REJECT_NON_OWNER,
+            TelegramAuthPolicy.decide("12345", "88888", isPrivateChat = true, controllerIds = controllers),
+        )
+    }
+
+    @Test fun groupVenueStillChecksSender() {
+        val controllers = setOf("77777")
+        val groups = setOf("-100999")
+        // Owner and controller may command inside an added group.
+        assertEquals(
+            TelegramAuthPolicy.Decision.ALLOW,
+            TelegramAuthPolicy.decide(
+                "12345", "12345", isPrivateChat = false,
+                controllerIds = controllers, chatId = "-100999", trustedGroupIds = groups,
+            ),
+        )
+        assertEquals(
+            TelegramAuthPolicy.Decision.ALLOW,
+            TelegramAuthPolicy.decide(
+                "12345", "77777", isPrivateChat = false,
+                controllerIds = controllers, chatId = "-100999", trustedGroupIds = groups,
+            ),
+        )
+        // A random group member gets nothing from the group being added.
+        assertEquals(
+            TelegramAuthPolicy.Decision.REJECT_NON_OWNER,
+            TelegramAuthPolicy.decide(
+                "12345", "88888", isPrivateChat = false,
+                controllerIds = controllers, chatId = "-100999", trustedGroupIds = groups,
+            ),
+        )
+        // Even the owner is refused in a group that was never added.
+        assertEquals(
+            TelegramAuthPolicy.Decision.REJECT_GROUP_CHAT,
+            TelegramAuthPolicy.decide(
+                "12345", "12345", isPrivateChat = false,
+                controllerIds = controllers, chatId = "-100111", trustedGroupIds = groups,
+            ),
+        )
+    }
+
     // --- SMS command auth --------------------------------------------------------
 
     private fun sms(
@@ -56,7 +104,11 @@ class AuthPoliciesTest {
         command: String = "lock",
         fingerprint: String = "fp1",
         seen: Set<String> = emptySet(),
-    ) = SmsCommandPolicy.decide(sender, owner, ageMs, candidate, stored, command, fingerprint, seen)
+        controllers: List<String> = emptyList(),
+    ) = SmsCommandPolicy.decide(
+        sender, owner, ageMs, candidate, stored, command, fingerprint, seen,
+        controllerDigits = controllers,
+    )
 
     @Test fun ownerFreshCorrectSecretIsAllowed() {
         assertEquals(SmsCommandPolicy.Decision.ALLOW, sms())
@@ -114,6 +166,28 @@ class AuthPoliciesTest {
         assertEquals(
             SmsCommandPolicy.Decision.REJECT_WRONG_SECRET,
             sms(candidate = "x", command = "wipe", seen = setOf("fp1")),
+        )
+    }
+
+    @Test fun controllerNumberWithSecretIsAllowedWithoutSecretIsNot() {
+        val controllers = listOf("201005555555")
+        assertEquals(
+            SmsCommandPolicy.Decision.ALLOW,
+            sms(sender = "201005555555", controllers = controllers),
+        )
+        assertEquals(
+            SmsCommandPolicy.Decision.REJECT_WRONG_SECRET,
+            sms(sender = "201005555555", candidate = "wrongwrongwrong1", controllers = controllers),
+        )
+        // Wipe stays refused over SMS even for a controller.
+        assertEquals(
+            SmsCommandPolicy.Decision.REJECT_WIPE,
+            sms(sender = "201005555555", command = "wipe", controllers = controllers),
+        )
+        // A number that was never promoted is still unknown.
+        assertEquals(
+            SmsCommandPolicy.Decision.REJECT_UNKNOWN_NUMBER,
+            sms(sender = "201006666666", controllers = controllers),
         )
     }
 

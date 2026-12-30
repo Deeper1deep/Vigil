@@ -247,6 +247,7 @@ object SettingsTransfer {
                     .put("value", contact.value)
                     .put("label", contact.label)
                     .put("channel", contact.channel.name)
+                    .put("control", contact.canControl)
             )
         }
         return JSONObject()
@@ -316,6 +317,8 @@ object SettingsTransfer {
 
     private val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
     private val TELEGRAM_ID_PATTERN = Regex("^[0-9]{1,20}$")
+    // Contacts may also be group chats (negative ids); the owner id stays positive.
+    private val TELEGRAM_TARGET_PATTERN = Regex("^-?[0-9]{1,20}$")
     private val CHAT_ID_PATTERN = Regex("^-?[0-9]{1,20}$")
 
     internal fun parsePayload(plaintext: String): ParsedImport {
@@ -377,15 +380,20 @@ object SettingsTransfer {
                         val value = stringField(item, "value", 254)?.trim().orEmpty()
                         val label = stringField(item, "label", 100)?.trim().orEmpty()
                         val channel = enumField<ContactChannel>(item, "channel") ?: throw corrupt()
+                        val control = when {
+                            !item.has("control") || item.isNull("control") -> false
+                            item.get("control") is Boolean -> item.getBoolean("control")
+                            else -> throw corrupt()
+                        }
                         val valid = when (channel) {
                             ContactChannel.EMAIL -> EMAIL_PATTERN.matches(value)
-                            ContactChannel.TELEGRAM -> TELEGRAM_ID_PATTERN.matches(value)
+                            ContactChannel.TELEGRAM -> TELEGRAM_TARGET_PATTERN.matches(value)
                             ContactChannel.PHONE ->
                                 com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(value).isNotEmpty()
                         }
                         if (!valid) throw corrupt()
                         if (seen.add(value.lowercase())) {
-                            add(TrustedContact(value, label.ifEmpty { value }, channel))
+                            add(TrustedContact(value, label.ifEmpty { value }, channel, control))
                         }
                     }
                 }
@@ -463,7 +471,7 @@ object SettingsTransfer {
                 }
             }
             parsed.contacts?.forEach { contact ->
-                val added = contacts.add(contact.value, contact.label)
+                val added = contacts.add(contact.value, contact.label, contact.canControl)
                 if (added == null) {
                     contactsSkipped++
                 } else {

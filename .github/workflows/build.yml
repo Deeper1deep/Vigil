@@ -60,6 +60,16 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
+      - name: Build preview APK
+        run: gradle :app:assemblePreview --no-daemon --stacktrace
+
+      - name: Upload preview APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: vigil-preview
+          path: app/build/outputs/apk/preview/*.apk
+          if-no-files-found: error
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
