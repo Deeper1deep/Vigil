@@ -43,7 +43,7 @@ class EventLogPolicyTest {
 
     @Test fun trimEvictsRejectionsBeforeSecurityEntries() {
         val security = (1..3).map { entry(it * 1_000L, "حدث أمني $it", actor = "التليفون") }
-        val rejections = (1..5).map { entry(10_000L + it, "أمر من رقم مش موثوق", actor = "$it") }
+        val rejections = (5 downTo 1).map { entry(10_000L + it, "أمر من رقم مش موثوق", actor = "$it") }
         // Newest first, as stored.
         val trimmed = EventLogPolicy.trim(rejections + security, max = 4)
         assertEquals(4, trimmed.size)
