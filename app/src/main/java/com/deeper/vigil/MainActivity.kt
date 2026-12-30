@@ -31,9 +31,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.ui.BottomNav
-import com.deeper.vigil.ui.ComingSoon
 import com.deeper.vigil.ui.ControlScreen
 import com.deeper.vigil.ui.HomeScreen
+import com.deeper.vigil.ui.LocationScreen
 import com.deeper.vigil.ui.LogScreen
 import com.deeper.vigil.ui.OnboardingScreen
 import com.deeper.vigil.ui.SettingsScreen
@@ -291,44 +291,7 @@ private fun VigilApp() {
                                 }
                             },
                         )
-                        1 -> {
-                            // Dispatch once per visit to this tab, never during composition:
-                            // recomposition would otherwise spam a new alert every redraw.
-                            androidx.compose.runtime.LaunchedEffect(Unit) {
-                                AlertDispatcher.dispatch(
-                                    context,
-                                    "طلب الموقع",
-                                    com.deeper.vigil.location.LocationHelper.describe(
-                                        com.deeper.vigil.location.LocationHelper.lastKnown(context)
-                                    ),
-                                    "انت",
-                                )
-                            }
-                            val locationHistory = remember {
-                                runCatching {
-                                    com.deeper.vigil.data.EventLog(context).list()
-                                        .filter { it.title.contains("موقع") }
-                                        .take(20)
-                                }.getOrDefault(emptyList())
-                            }
-                            Column(Modifier.padding(16.dp)) {
-                                Text(
-                                    "اتبعت طلب الموقع. النتيجة هتوصلك على تيليجرام والإيميل.",
-                                    color = VigilColors.Text,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Text("آخر المواقع المسجلة", color = VigilColors.TextSecondary)
-                                if (locationHistory.isEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("مفيش مواقع متسجلة لسه.", color = VigilColors.TextTertiary)
-                                }
-                                locationHistory.forEach { entry ->
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(entry.title, color = VigilColors.Text)
-                                    Text(entry.detail, color = VigilColors.TextTertiary)
-                                }
-                            }
-                        }
+                        1 -> LocationScreen()
                         2 -> LogScreen()
                         3 -> ControlScreen()
                         else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })

@@ -6,12 +6,20 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -161,3 +169,41 @@ fun Modifier.clickableNoRipple(onClick: () -> Unit): Modifier {
     val source = remember { MutableInteractionSource() }
     return this.clickable(interactionSource = source, indication = null, onClick = onClick)
 }
+
+/** The five top-level tabs, in order. One list so labels/icons/order never drift. */
+private val TABS: List<Pair<String, ImageVector>> = listOf(
+    "الرئيسية" to Icons.Filled.Home,
+    "الموقع" to Icons.Filled.LocationOn,
+    "السجل" to Icons.Filled.List,
+    "التحكم" to Icons.Filled.Send,
+    "الإعدادات" to Icons.Filled.Settings,
+)
+
+@Composable
+fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(VigilColors.Bg)
+            .padding(vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+    ) {
+        TABS.forEachIndexed { index, (label, icon) ->
+            NavItem(label, icon, selected == index) { onSelect(index) }
+        }
+    }
+}
+
+@Composable
+private fun NavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+    val tone = if (selected) VigilColors.Primary else VigilColors.TextTertiary
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickableNoRipple(onClick).padding(horizontal = 6.dp),
+    ) {
+        Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = tone, style = MaterialTheme.typography.labelSmall)
+    }
+}
+

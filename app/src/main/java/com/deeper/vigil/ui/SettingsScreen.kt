@@ -213,7 +213,7 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
 
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
-                SectionTitle("شاشة القفل")
+                SectionTitle("الحماية والقفل")
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = lockCode,
@@ -258,6 +258,124 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("مدير الجهاز", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        if (snapshot.deviceAdmin) "مفعّل" else "مش مفعّل — القفل والمسح عن بُعد مش هيشتغلوا. مدير الجهاز لا يمنع إلغاء التثبيت نهائيًا.",
+                        color = if (snapshot.deviceAdmin) VigilColors.Ok else VigilColors.Warn,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                GhostButton(if (snapshot.deviceAdmin) "الإعداد" else "فعّل") {
+                    if (snapshot.deviceAdmin) {
+                        onOpenSetup()
+                    } else {
+                        context.startActivity(requestDeviceAdminIntent(context))
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
+                SectionTitle("تصوير الأدلة", if (dualEvidenceEnabled) "مفعّل" else "متوقف")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "بعد محاولتين فتح فاشلين: صورة أمامية وخلفية، فيديو أمامي وخلفي 10 ثواني، وصوت 10 ثواني. " +
+                        "الملفات بتتشفر وتتبعت تيليجرام وإيميل. أندرويد بيمنع بدء الكاميرا من الخلفية، " +
+                        "فالخدمة بتتجهز وانت فاتح التطبيق وبيفضل إشعارها ظاهر وهي جاهزة. " +
+                        "بعد إعادة تشغيل التليفون افتح Vigil مرة واحدة عشان تتجهز تاني.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                val capturePermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions()
+                ) { result ->
+                    // Granting permissions while visible is the moment Android allows the
+                    // camera/microphone service to be created: arm it immediately.
+                    if (settings.dualCameraEvidenceEnabled &&
+                        result[android.Manifest.permission.CAMERA] == true
+                    ) {
+                        com.deeper.vigil.capture.CaptureService.arm(context)
+                    }
+                }
+                GhostButton(if (dualEvidenceEnabled) "إيقاف Dual Camera Evidence" else "تفعيل Dual Camera Evidence") {
+                    dualEvidenceEnabled = !dualEvidenceEnabled
+                    settings.dualCameraEvidenceEnabled = dualEvidenceEnabled
+                    if (dualEvidenceEnabled) {
+                        if (com.deeper.vigil.capture.CaptureService.hasCameraPermission(context)) {
+                            com.deeper.vigil.capture.CaptureService.arm(context)
+                        } else {
+                            capturePermissionLauncher.launch(
+                                arrayOf(
+                                    android.Manifest.permission.CAMERA,
+                                    android.Manifest.permission.RECORD_AUDIO,
+                                )
+                            )
+                        }
+                    } else {
+                        com.deeper.vigil.capture.CaptureService.disarm(context)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    when {
+                        !dualEvidenceEnabled -> "الحالة: متوقف"
+                        !com.deeper.vigil.capture.CaptureService.hasCameraPermission(context) ->
+                            "الحالة: محتاج صلاحية الكاميرا"
+                        !com.deeper.vigil.capture.CaptureService.hasMicrophonePermission(context) ->
+                            "الحالة: جاهز للصور والفيديو، والصوت محتاج صلاحية المايك"
+                        com.deeper.vigil.capture.CaptureService.isArmed() ->
+                            "الحالة: جاهز ومستني محاولتين فتح غلط"
+                        else -> "الحالة: مفعّل، وهيتجهز وانت فاتح التطبيق"
+                    },
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                var capPhotos by remember { mutableStateOf(settings.capturePhotos) }
+                var capVideos by remember { mutableStateOf(settings.captureVideos) }
+                var capAudio by remember { mutableStateOf(settings.captureAudio) }
+                GhostButton(if (capPhotos) "الصور: شغالة" else "الصور: مقفولة") {
+                    capPhotos = !capPhotos; settings.capturePhotos = capPhotos
+                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
+                }
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (capVideos) "الفيديو: شغال" else "الفيديو: مقفول") {
+                    capVideos = !capVideos; settings.captureVideos = capVideos
+                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
+                }
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (capAudio) "الصوت: شغال" else "الصوت: مقفول") {
+                    capAudio = !capAudio; settings.captureAudio = capAudio
+                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
+                }
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(text = "ادّي صلاحية الكاميرا والمايك", onClick = {
+                    capturePermissionLauncher.launch(
+                        arrayOf(
+                            android.Manifest.permission.CAMERA,
+                            android.Manifest.permission.RECORD_AUDIO,
+                        )
+                    )
+                })
+                Spacer(Modifier.height(8.dp))
+                if (dualEvidenceEnabled) {
+                    PrimaryButton(text = "جرّب التصوير دلوقتي", onClick = {
+                        com.deeper.vigil.capture.CaptureService.start(context, force = true, fullPlan = true)
+                    })
+                } else {
+                    Text("فعّل تصوير الأدلة أولاً لتشغيل اختبار التصوير.", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                }
             }
         }
 
@@ -544,160 +662,13 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     Spacer(Modifier.height(8.dp))
                     Text("اتحفظ", color = VigilColors.Ok, style = MaterialTheme.typography.bodySmall)
                 }
-                Spacer(Modifier.height(16.dp))
-                SectionTitle("التشخيص", "حالة كل حاجة")
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "لو حاجة مش شغالة، الشاشة دي بتقول أي جزء ناقص بالظبط.",
-                    color = VigilColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(diag, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                Spacer(Modifier.height(8.dp))
-                PrimaryButton(text = "حدّث التشخيص", onClick = { diag = Diagnostics.report(context) })
-                Spacer(Modifier.height(8.dp))
-                PrimaryButton(text = "ابعت تنبيه تجريبي", onClick = {
-                    com.deeper.vigil.notify.AlertDispatcher.dispatch(
-                        context,
-                        "تنبيه تجريبي من Vigil",
-                        "لو وصلك ده على تيليجرام والإيميل، التنبيهات شغالة.",
-                        "انت",
-                    )
-                })
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "إنشاء بوت: افتح @BotFather في تيليجرام، ابعت /newbot، وخد التوكن وحطه فوق. " +
-                        "كلمة سر تطبيق جوجل: فعّل التحقق بخطوتين، بعدين من إعدادات حساب جوجل ← كلمات سر التطبيقات اعمل واحدة لـVigil وحطها في خانة الإيميل. " +
-                        "المسافات اللي جوجل بتعرضها بيها مش مشكلة، التطبيق بيشيلها.",
-                    color = VigilColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("مدير الجهاز", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        if (snapshot.deviceAdmin) "مفعّل" else "مش مفعّل — القفل والمسح عن بُعد مش هيشتغلوا. مدير الجهاز لا يمنع إلغاء التثبيت نهائيًا.",
-                        color = if (snapshot.deviceAdmin) VigilColors.Ok else VigilColors.Warn,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                GhostButton(if (snapshot.deviceAdmin) "الإعداد" else "فعّل") {
-                    if (snapshot.deviceAdmin) {
-                        onOpenSetup()
-                    } else {
-                        context.startActivity(requestDeviceAdminIntent(context))
-                    }
-                }
             }
         }
 
         Spacer(Modifier.height(12.dp))
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
-                SectionTitle("DUAL CAMERA EVIDENCE", if (dualEvidenceEnabled) "مفعّل" else "متوقف")
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "بعد محاولتين فتح فاشلين: صورة أمامية وخلفية، فيديو أمامي وخلفي 10 ثواني، وصوت 10 ثواني. " +
-                        "الملفات بتتشفر وتتبعت تيليجرام وإيميل. أندرويد بيمنع بدء الكاميرا من الخلفية، " +
-                        "فالخدمة بتتجهز وانت فاتح التطبيق وبيفضل إشعارها ظاهر وهي جاهزة. " +
-                        "بعد إعادة تشغيل التليفون افتح Vigil مرة واحدة عشان تتجهز تاني.",
-                    color = VigilColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(8.dp))
-                val capturePermissionLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.RequestMultiplePermissions()
-                ) { result ->
-                    // Granting permissions while visible is the moment Android allows the
-                    // camera/microphone service to be created: arm it immediately.
-                    if (settings.dualCameraEvidenceEnabled &&
-                        result[android.Manifest.permission.CAMERA] == true
-                    ) {
-                        com.deeper.vigil.capture.CaptureService.arm(context)
-                    }
-                }
-                GhostButton(if (dualEvidenceEnabled) "إيقاف Dual Camera Evidence" else "تفعيل Dual Camera Evidence") {
-                    dualEvidenceEnabled = !dualEvidenceEnabled
-                    settings.dualCameraEvidenceEnabled = dualEvidenceEnabled
-                    if (dualEvidenceEnabled) {
-                        if (com.deeper.vigil.capture.CaptureService.hasCameraPermission(context)) {
-                            com.deeper.vigil.capture.CaptureService.arm(context)
-                        } else {
-                            capturePermissionLauncher.launch(
-                                arrayOf(
-                                    android.Manifest.permission.CAMERA,
-                                    android.Manifest.permission.RECORD_AUDIO,
-                                )
-                            )
-                        }
-                    } else {
-                        com.deeper.vigil.capture.CaptureService.disarm(context)
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    when {
-                        !dualEvidenceEnabled -> "الحالة: متوقف"
-                        !com.deeper.vigil.capture.CaptureService.hasCameraPermission(context) ->
-                            "الحالة: محتاج صلاحية الكاميرا"
-                        !com.deeper.vigil.capture.CaptureService.hasMicrophonePermission(context) ->
-                            "الحالة: جاهز للصور والفيديو، والصوت محتاج صلاحية المايك"
-                        com.deeper.vigil.capture.CaptureService.isArmed() ->
-                            "الحالة: جاهز ومستني محاولتين فتح غلط"
-                        else -> "الحالة: مفعّل، وهيتجهز وانت فاتح التطبيق"
-                    },
-                    color = VigilColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                Spacer(Modifier.height(8.dp))
-                var capPhotos by remember { mutableStateOf(settings.capturePhotos) }
-                var capVideos by remember { mutableStateOf(settings.captureVideos) }
-                var capAudio by remember { mutableStateOf(settings.captureAudio) }
-                GhostButton(if (capPhotos) "الصور: شغالة" else "الصور: مقفولة") {
-                    capPhotos = !capPhotos; settings.capturePhotos = capPhotos
-                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
-                }
-                Spacer(Modifier.height(8.dp))
-                GhostButton(if (capVideos) "الفيديو: شغال" else "الفيديو: مقفول") {
-                    capVideos = !capVideos; settings.captureVideos = capVideos
-                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
-                }
-                Spacer(Modifier.height(8.dp))
-                GhostButton(if (capAudio) "الصوت: شغال" else "الصوت: مقفول") {
-                    capAudio = !capAudio; settings.captureAudio = capAudio
-                    if (dualEvidenceEnabled) com.deeper.vigil.capture.CaptureService.arm(context)
-                }
-                Spacer(Modifier.height(8.dp))
-                PrimaryButton(text = "ادّي صلاحية الكاميرا والمايك", onClick = {
-                    capturePermissionLauncher.launch(
-                        arrayOf(
-                            android.Manifest.permission.CAMERA,
-                            android.Manifest.permission.RECORD_AUDIO,
-                        )
-                    )
-                })
-                Spacer(Modifier.height(8.dp))
-                if (dualEvidenceEnabled) {
-                    PrimaryButton(text = "جرّب التصوير دلوقتي", onClick = {
-                        com.deeper.vigil.capture.CaptureService.start(context, force = true, fullPlan = true)
-                    })
-                } else {
-                    Text("فعّل Dual Camera Evidence أولاً لتشغيل اختبار التصوير.", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
-                SectionTitle("نسخة الإعدادات")
+                SectionTitle("النسخ الاحتياطي والتحديثات")
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "تصدير الإعدادات وجهات الاتصال الموثوقة في ملف مشفر بكلمة سر من اختيارك " +
@@ -802,6 +773,41 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
+                Spacer(Modifier.height(6.dp))
+                SectionTitle("التشخيص", "حالة كل حاجة")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "لو حاجة مش شغالة، الشاشة دي بتقول أي جزء ناقص بالظبط.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(diag, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(text = "حدّث التشخيص", onClick = { diag = Diagnostics.report(context) })
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(text = "ابعت تنبيه تجريبي", onClick = {
+                    com.deeper.vigil.notify.AlertDispatcher.dispatch(
+                        context,
+                        "تنبيه تجريبي من Vigil",
+                        "لو وصلك ده على تيليجرام والإيميل، التنبيهات شغالة.",
+                        "انت",
+                    )
+                })
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "إنشاء بوت: افتح @BotFather في تيليجرام، ابعت /newbot، وخد التوكن وحطه فوق. " +
+                        "كلمة سر تطبيق جوجل: فعّل التحقق بخطوتين، بعدين من إعدادات حساب جوجل ← كلمات سر التطبيقات اعمل واحدة لـVigil وحطها في خانة الإيميل. " +
+                        "المسافات اللي جوجل بتعرضها بيها مش مشكلة، التطبيق بيشيلها.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
                 SectionTitle("عن التطبيق")
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -818,6 +824,12 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 )
             }
         }
+
+
+
+
+
+
 
         Spacer(Modifier.height(90.dp))
     }

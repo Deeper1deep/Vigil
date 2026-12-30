@@ -18,8 +18,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
@@ -179,36 +177,6 @@ private fun QuickAction(
 @Composable
 private fun ChipFor(label: String, on: Boolean) {
     StatusChip(label, if (on) VigilColors.Ok else VigilColors.Warn)
-}
-
-@Composable
-fun BottomNav(selected: Int, onSelect: (Int) -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .background(VigilColors.Bg)
-            .padding(vertical = 10.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-    ) {
-        NavItem("الرئيسية", Icons.Filled.Home, selected == 0) { onSelect(0) }
-        NavItem("الموقع", Icons.Filled.LocationOn, selected == 1) { onSelect(1) }
-        NavItem("السجل", Icons.Filled.List, selected == 2) { onSelect(2) }
-        NavItem("التحكم", Icons.Filled.Send, selected == 3) { onSelect(3) }
-        NavItem("الإعدادات", Icons.Filled.Settings, selected == 4) { onSelect(4) }
-    }
-}
-
-@Composable
-private fun NavItem(label: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
-    val tone = if (selected) VigilColors.Primary else VigilColors.TextTertiary
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickableNoRipple(onClick).padding(horizontal = 6.dp),
-    ) {
-        Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(4.dp))
-        Text(label, color = tone, style = MaterialTheme.typography.labelSmall)
-    }
 }
 
 /** A tab that is designed but not built yet. Says so instead of pretending. */
