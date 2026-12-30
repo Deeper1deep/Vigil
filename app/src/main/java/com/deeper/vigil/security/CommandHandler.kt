@@ -256,7 +256,7 @@ object CommandHandler {
                     "أدلة معلقة: ${Diagnostics.pendingEvidenceCount(context)?.toString() ?: "مش معروف"}"
             }
 
-            "help", "start" -> HELP_TEXT
+            "help", "start", "commands", "اوامر", "أوامر" -> HELP_TEXT
 
             else -> {
                 // Never persist arbitrary command arguments; they may contain credentials.
@@ -498,7 +498,7 @@ object CommandHandler {
         /diag — تشخيص كامل
         /version — إصدار التطبيق وحالة التصوير
         /update — فحص وجود تحديث
-        /wipe confirm <كود المسح> — مسح التليفون كله (مش بيتنفذ من SMS)
+        /اوامر — القائمة دي
         من SMS: ابعت vigil <السر> وبعدها الأمر من غير شرطة، زي: vigil <السر> photo
     """.trimIndent()
 

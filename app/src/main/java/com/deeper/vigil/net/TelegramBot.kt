@@ -6,6 +6,7 @@ import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.CommandHandler
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -42,6 +43,7 @@ class TelegramBot(private val context: Context, private val token: String) {
     }
 
     private fun poll() {
+        runCatching { publishCommands() }
         val contacts = TrustedContacts(context)
         val log = EventLog(context)
         val settings = VigilSettings(context)
@@ -202,6 +204,32 @@ class TelegramBot(private val context: Context, private val token: String) {
         }
     }
 
+    /**
+     * Publishes the bot command menu shown in Telegram. The wipe command is deliberately
+     * NOT listed: the menu is visible to anyone who opens the bot, and wipe stays hidden
+     * (it still works when typed manually by the owner with its code).
+     */
+    private fun publishCommands() {
+        val commands = JSONArray()
+        for ((command, description) in MENU_COMMANDS) {
+            commands.put(JSONObject().put("command", command).put("description", description))
+        }
+        val payload = JSONObject().put("commands", commands).toString().toByteArray()
+        val connection = (URL("https://api.telegram.org/bot$token/setMyCommands").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 10_000
+            readTimeout = 10_000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { it.write(payload) }
+            connection.responseCode
+        } finally {
+            connection.disconnect()
+        }
+    }
+
     private fun get(
         url: String,
         connectTimeoutMs: Int = 10_000,
@@ -217,5 +245,32 @@ class TelegramBot(private val context: Context, private val token: String) {
         } finally {
             connection.disconnect()
         }
+    }
+
+    companion object {
+        // Telegram menu commands (Latin names only). Wipe is deliberately absent.
+        // Typing /اوامر in chat shows the same list in Arabic.
+        val MENU_COMMANDS: List<Pair<String, String>> = listOf(
+            "commands" to "قائمة الأوامر",
+            "status" to "حالة التليفون والحماية",
+            "loc" to "الموقع + موقع مباشر 15 دقيقة",
+            "history" to "آخر نقاط موقع متسجلة",
+            "photo" to "صورة أمامية وخلفية دلوقتي",
+            "video" to "فيديو أمامي وخلفي 10 ثواني",
+            "audio" to "تسجيل صوت 10 ثواني",
+            "lost" to "وضع الضياع: قفل + رنة + موقع + صورة",
+            "msg" to "رسالة على شاشة القفل",
+            "ring" to "رنة بأعلى صوت",
+            "lock" to "قفل التليفون دلوقتي",
+            "dead" to "الشاشة السودة",
+            "normal" to "الرجوع من الشاشة السودة",
+            "stop" to "إيقاف الرنة وكتم التنبيهات",
+            "resume" to "رجوع التنبيهات",
+            "net" to "أزرار الطيران وبيانات الموبايل",
+            "diag" to "تشخيص كامل",
+            "version" to "إصدار التطبيق",
+            "update" to "فحص وجود تحديث",
+            "help" to "قائمة الأوامر",
+        )
     }
 }
