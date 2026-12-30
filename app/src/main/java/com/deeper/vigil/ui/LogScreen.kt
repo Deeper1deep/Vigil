@@ -1,5 +1,10 @@
 package com.deeper.vigil.ui
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -94,8 +98,10 @@ fun LogScreen() {
         }
     }
 
-    val dayFormat = SimpleDateFormat("d MMM", Locale.getDefault())
-    val timeFormat = SimpleDateFormat("HH:mm", Locale.getDefault())
+    val dayFormat = SimpleDateFormat("dd/MM/yyyy", Locale.US)
+    val timeFormat = SimpleDateFormat("HH:mm", Locale.US)
+    var view by rememberSaveable { mutableIntStateOf(0) }
+    val attention = permanentlyFailedCount + quarantinedCount
 
     Column(
         Modifier
@@ -103,19 +109,12 @@ fun LogScreen() {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text(
-                "السجل",
-                color = VigilColors.Text,
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = { refreshToken++ }) { Text("تحديث") }
-            Spacer(Modifier.width(8.dp))
-            StatusChip("${entries.size} حدث", VigilColors.TextSecondary, filled = false)
+        ScreenHeader("السجل", "${entries.size} حدث") {
+            IconButton(onClick = { refreshToken++ }) {
+                Icon(Icons.Filled.Refresh, contentDescription = "تحديث", tint = VigilColors.Text)
+            }
         }
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
         if (logError != null) {
             VigilCard(Modifier.fillMaxWidth()) {
                 Column {
@@ -123,7 +122,7 @@ fun LogScreen() {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "تم اكتشاف مشكلة في بيانات السجل. حفاظًا على الأدلة، لم يتم اعتبار السجل فارغًا أو استبداله تلقائيًا. ${logError}",
-                        color = VigilColors.TextTertiary,
+                        color = VigilColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -131,27 +130,32 @@ fun LogScreen() {
             Spacer(Modifier.height(14.dp))
         }
 
+        SegmentedTabs(
+            listOf("الأحداث", if (attention > 0) "الأدلة ($attention)" else "الأدلة"),
+            view,
+        ) { view = it }
+        Spacer(Modifier.height(16.dp))
+
+        if (view == 1) {
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
                 Text("الأدلة", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     "اختار صورة أو فيديو أو ملف صوتي من منتقي Android. Vigil هيحفظ نسخة خاصة داخل التطبيق ويحاول إرسالها إلى شات المالك على Telegram. دي إضافة يدوية، مش تصوير تلقائي من شاشة القفل.",
-                    color = VigilColors.TextTertiary,
+                    color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(10.dp))
-                Button(
+                PrimaryButton(
+                    text = if (evidenceBusy) "جاري حفظ وإرسال الدليل…" else "اختيار دليل وإرساله",
                     onClick = {
                         evidencePicker.launch(
                             arrayOf("image/jpeg", "image/png", "image/webp", "video/mp4", "audio/mp4", "audio/3gpp")
                         )
                     },
                     enabled = !evidenceBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (evidenceBusy) "جاري حفظ وإرسال الدليل…" else "اختيار دليل وإرساله")
-                }
+                )
                 if (evidenceStatus.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(evidenceStatus, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
@@ -165,7 +169,8 @@ fun LogScreen() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    SecondaryButton(
+                        text = "إعادة إرسال الأدلة الفاشلة",
                         onClick = {
                             if (!evidenceBusy) {
                                 evidenceBusy = true
@@ -203,10 +208,7 @@ fun LogScreen() {
                             }
                         },
                         enabled = !evidenceBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("إعادة إرسال الأدلة الفاشلة")
-                    }
+                    )
                 }
                 if (quarantinedCount > 0) {
                     Spacer(Modifier.height(10.dp))
@@ -218,7 +220,8 @@ fun LogScreen() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    SecondaryButton(
+                        text = "مسح الأدلة المحجورة",
                         onClick = {
                             if (!evidenceBusy) {
                                 evidenceBusy = true
@@ -238,62 +241,56 @@ fun LogScreen() {
                             }
                         },
                         enabled = !evidenceBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("مسح الأدلة المحجورة")
-                    }
+                    )
                 }
             }
         }
 
-        Spacer(Modifier.height(14.dp))
-        if (entries.isEmpty()) {
+        } else if (entries.isEmpty()) {
             VigilCard(Modifier.fillMaxWidth()) {
                 Column {
                     Text("لسه مفيش حاجة", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         "أي محاولة فتح، تغيير شريحة، أو أمر من التليجرام هيظهر هنا بوقته ومين عمله.",
-                        color = VigilColors.TextTertiary,
+                        color = VigilColors.TextSecondary,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
             }
         } else {
-            VigilCard(Modifier.fillMaxWidth()) {
-                Column {
-                    entries.forEachIndexed { index, entry ->
+            entries.groupBy { dayFormat.format(Date(it.at)) }.forEach { (day, dayEntries) ->
+                SectionTitle(day)
+                Spacer(Modifier.height(8.dp))
+                VigilCard(Modifier.fillMaxWidth()) {
+                    Column {
+                        dayEntries.forEachIndexed { index, entry ->
                         if (index > 0) Divider()
                         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
                             Column(Modifier.weight(1f)) {
                                 Text(entry.title, color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
                                 if (entry.detail.isNotEmpty()) {
-                                    Text(entry.detail, color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                                    Text(entry.detail, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
                                 }
                                 Text(
                                     entry.actor,
-                                    color = VigilColors.TextTertiary,
+                                    color = VigilColors.TextSecondary,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Normal,
                                 )
                             }
-                            Column {
-                                Text(
-                                    timeFormat.format(Date(entry.at)),
-                                    color = VigilColors.TextSecondary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                Text(
-                                    dayFormat.format(Date(entry.at)),
-                                    color = VigilColors.TextTertiary,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            }
+                            Text(
+                                timeFormat.format(Date(entry.at)),
+                                color = VigilColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                         }
                     }
                 }
+                Spacer(Modifier.height(16.dp))
             }
         }
-        Spacer(Modifier.height(90.dp))
+        Spacer(Modifier.height(24.dp))
     }
 }

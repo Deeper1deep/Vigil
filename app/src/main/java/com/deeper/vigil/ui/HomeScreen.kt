@@ -1,11 +1,15 @@
 package com.deeper.vigil.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.IconButton
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
@@ -39,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.capture.CaptureService
@@ -113,16 +115,32 @@ fun HomeScreen(
     val botReady = botState == BotState.READY
     val botConfigured = settings.telegramBotToken.isNotBlank()
     val battery = remember { batteryPercent(context) }
+    val serviceRunning = VigilService.isRunning()
     val score = protectionScore(
         deviceAdmin = snapshot.deviceAdmin,
         captureEnabled = captureEnabled,
         captureArmed = captureArmed,
         botReady = botReady,
         botConfigured = botConfigured,
-        serviceRunning = VigilService.isRunning(),
+        serviceRunning = serviceRunning,
         grantedPermissions = snapshot.grantedCount,
         totalPermissions = PermissionSnapshot.TOTAL,
         batteryPercent = battery,
+    )
+    // Each meter segment asks protectionScore for one factor alone, so the weights live in one place.
+    fun part(admin: Boolean = false, capture: Boolean = false, bot: Boolean = false,
+             service: Boolean = false, granted: Int = 0, level: Int = -1) =
+        protectionScore(
+            admin, capture && captureEnabled, capture && captureArmed, bot && botReady,
+            bot && botConfigured, service && serviceRunning, granted, PermissionSnapshot.TOTAL, level,
+        )
+    val factors = listOf(
+        Factor("مدير الجهاز", part(admin = snapshot.deviceAdmin), 25),
+        Factor("تصوير الأدلة", part(capture = true), 25),
+        Factor("بوت تيليجرام", part(bot = true), 20),
+        Factor("خدمة الحماية", part(service = true), 15),
+        Factor("الصلاحيات ${snapshot.grantedCount}/${PermissionSnapshot.TOTAL}", part(granted = snapshot.grantedCount), 10),
+        Factor(if (battery >= 0) "البطارية $battery%" else "البطارية", part(level = battery), 5),
     )
     val today = remember {
         runCatching { EventLog(context).list().take(3) }.getOrDefault(emptyList())
@@ -140,50 +158,25 @@ fun HomeScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(Modifier.height(16.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(greeting, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
-                Text(
-                    "Vigil",
-                    color = VigilColors.Text,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-            }
-            VigilMark(Modifier.size(52.dp))
-            Spacer(Modifier.width(8.dp))
-            Box(
-                Modifier
-                    .size(48.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(VigilColors.Surface1)
-                    .border(1.dp, VigilColors.Line, RoundedCornerShape(16.dp))
-                    .clickableNoRipple(onOpenSetup),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Settings,
-                    contentDescription = "الإعدادات",
-                    tint = VigilColors.TextSecondary,
-                    modifier = Modifier.size(24.dp),
-                )
+        ScreenHeader("Vigil", greeting) {
+            IconButton(onClick = onOpenSetup) {
+                Icon(Icons.Filled.Settings, contentDescription = "الإعدادات", tint = VigilColors.TextSecondary)
             }
         }
-
         Spacer(Modifier.height(16.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
+
+        val state = if (score >= 80) VigilColors.Ok else VigilColors.Warn
+        VigilCard(Modifier.fillMaxWidth(), rail = state) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ScoreRing(score)
+                    VigilMark(Modifier.size(56.dp))
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             if (score >= 80) "تليفونك محمي" else "الحماية ناقصة",
-                            color = VigilColors.Text,
+                            color = state,
                             style = MaterialTheme.typography.titleLarge,
                         )
-                        Spacer(Modifier.height(4.dp))
                         Text(
                             when {
                                 !snapshot.deviceAdmin -> "فعّل مدير الجهاز عشان الحماية تشتغل"
@@ -199,25 +192,34 @@ fun HomeScreen(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        StatusChip(
-                            if (captureArmed) "تصوير جاهز" else "تصوير مش جاهز",
-                            if (captureArmed) VigilColors.Ok else VigilColors.Warn,
-                        )
+                Text(
+                    "نقاط الحماية: $score من 100",
+                    color = VigilColors.Text,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(Modifier.height(8.dp))
+                // Segment width is the factor's weight; its fill is what is earned.
+                Row(Modifier.fillMaxWidth().height(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    factors.forEach { f ->
+                        Box(Modifier.weight(f.max.toFloat()).fillMaxHeight().clip(ChipShape).background(VigilColors.Surface3)) {
+                            Box(Modifier.fillMaxWidth(f.earned.toFloat() / f.max).fillMaxHeight().background(f.tone))
+                        }
                     }
-                    Box(Modifier.weight(1f)) {
-                        StatusChip(
-                            if (botReady) "بوت متصل" else "بوت مش متصل",
-                            if (botReady) VigilColors.Primary else VigilColors.Warn,
-                        )
-                    }
-                    if (battery >= 0) {
-                        Box(Modifier.weight(1f)) {
-                            StatusChip(
-                                "بطارية $battery%",
-                                if (battery >= 20) VigilColors.Accent else VigilColors.Bad,
-                            )
+                }
+                Spacer(Modifier.height(8.dp))
+                factors.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        pair.forEach { f ->
+                            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    if (f.earned == f.max) Icons.Filled.Check else Icons.Filled.Warning,
+                                    contentDescription = if (f.earned == f.max) "تمام" else "ناقص",
+                                    tint = if (f.earned == f.max) VigilColors.Ok else VigilColors.Warn,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(f.name, color = VigilColors.Text, style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                 }
@@ -231,7 +233,7 @@ fun HomeScreen(
             QuickAction("رنة", Icons.Filled.Phone, VigilColors.Accent, Modifier.weight(1f)) { onQuickAction(0) }
             QuickAction("قفل", Icons.Filled.Lock, VigilColors.Primary, Modifier.weight(1f)) { onQuickAction(1) }
             QuickAction("الموقع", Icons.Filled.LocationOn, VigilColors.Ok, Modifier.weight(1f)) { onQuickAction(2) }
-            QuickAction("سودة", Icons.Filled.Warning, VigilColors.TextSecondary, Modifier.weight(1f)) { onQuickAction(3) }
+            QuickAction("سودة", Icons.Filled.Warning, VigilColors.Bad, Modifier.weight(1f)) { onQuickAction(3) }
         }
 
         Spacer(Modifier.height(24.dp))
@@ -247,7 +249,7 @@ fun HomeScreen(
                             Text("مفيش نشاط لسه", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
                             Text(
                                 "أي محاولة فتح أو تغيير شريحة هتظهر هنا",
-                                color = VigilColors.TextTertiary,
+                                color = VigilColors.TextSecondary,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
@@ -295,7 +297,7 @@ private fun ActivityRow(entry: LogEntry) {
             )
             Text(
                 entry.detail,
-                color = VigilColors.TextTertiary,
+                color = VigilColors.TextSecondary,
                 style = MaterialTheme.typography.bodySmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -303,8 +305,8 @@ private fun ActivityRow(entry: LogEntry) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            SimpleDateFormat("h:mm a", Locale("ar")).format(Date(entry.at)),
-            color = VigilColors.TextTertiary,
+            SimpleDateFormat("HH:mm", Locale.US).format(Date(entry.at)),
+            color = VigilColors.TextSecondary,
             style = MaterialTheme.typography.bodySmall,
         )
     }
@@ -318,19 +320,21 @@ private fun QuickAction(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Box(
+    Column(
         modifier
-            .height(72.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .heightIn(min = 72.dp)
+            .clip(TileShape)
             .background(VigilColors.Surface2)
-            .border(1.dp, VigilColors.Line, RoundedCornerShape(20.dp))
-            .clickableNoRipple(onClick),
-        contentAlignment = Alignment.Center,
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.height(4.dp))
-            Text(label, color = VigilColors.Text, style = MaterialTheme.typography.labelSmall)
-        }
+        Icon(icon, contentDescription = null, tint = tint)
+        Spacer(Modifier.height(8.dp))
+        Text(label, color = VigilColors.Text, style = MaterialTheme.typography.labelSmall)
     }
+}
+
+private data class Factor(val name: String, val earned: Int, val max: Int) {
+    val tone: Color get() = if (earned == max) VigilColors.Ok else VigilColors.Warn
 }

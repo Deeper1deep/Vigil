@@ -1,5 +1,7 @@
 package com.deeper.vigil.ui
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextDirection
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
@@ -150,14 +152,7 @@ fun ControlScreen() {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
     ) {
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "التحكم عن بعد",
-                color = VigilColors.Text,
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
+        ScreenHeader("التحكم", "التحكم عن بعد من تيليجرام") {
             StatusChip(
                 when (botState) {
                     BotState.READY -> "متصل"
@@ -171,8 +166,8 @@ fun ControlScreen() {
             )
         }
 
-        Spacer(Modifier.height(14.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(16.dp))
+        VigilCard(Modifier.fillMaxWidth(), rail = if (botState == BotState.READY) VigilColors.Ok else VigilColors.Warn) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconTile(Icons.Filled.Send, VigilColors.Accent, VigilColors.Accent.copy(alpha = 0.12f), 46)
                 Spacer(Modifier.width(12.dp))
@@ -190,7 +185,7 @@ fun ControlScreen() {
                         color = when (botState) {
                             BotState.READY -> VigilColors.Ok
                             BotState.REJECTED, BotState.NO_TOKEN -> VigilColors.Bad
-                            else -> VigilColors.TextTertiary
+                            else -> VigilColors.TextSecondary
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -198,28 +193,42 @@ fun ControlScreen() {
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
-                SectionTitle("الأوامر")
-                Spacer(Modifier.height(6.dp))
-                COMMANDS.forEachIndexed { index, command ->
-                    if (index > 0) Divider()
-                    CommandRow(command)
+        Section("آخر أوامر", "السجل كامل") {
+                Spacer(Modifier.height(8.dp))
+                if (recentError.isNotEmpty()) {
+                    Text(recentError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
+                    Spacer(Modifier.height(6.dp))
                 }
-            }
+                if (recent.isEmpty() && recentError.isEmpty()) {
+                    Text(
+                        "لسه مفيش أوامر. أول أمر هيظهر هنا بوقته ومين بعته.",
+                        color = VigilColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else {
+                    recent.forEach { entry ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.title, color = VigilColors.Text, style = MaterialTheme.typography.bodyMedium)
+                                Text(entry.actor, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(
+                                SimpleDateFormat("HH:mm", Locale.US).format(Date(entry.at)),
+                                color = VigilColors.TextSecondary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
         }
 
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("الأشخاص الموثوقين", "${contacts.size}")
-                }
-                Spacer(Modifier.height(4.dp))
+        CommandGroup("القفل والرنة", "/lock", "/ring", "/ring stop", "/stop", "/resume")
+        CommandGroup("الموقع والشبكة", "/loc", "/loc now", "/loc stop", "/net")
+        CommandGroup("الحالة والطوارئ", "/status", "/diag", "/dead", "/normal", "/wipe")
+        Section("الأشخاص الموثوقين", "${contacts.size}") {
                 Text(
                     "الأشخاص الموثوقين بيستقبلوا التنبيهات بس: تليجرام أو إيميل، ورقم التليفون بيستقبل تنبيهات SMS الحرجة لو النت مقطوع. الأوامر منك انت بس.",
-                    color = VigilColors.TextTertiary,
+                    color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (contactsError.isNotEmpty()) {
@@ -250,29 +259,20 @@ fun ControlScreen() {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                Row(
-                    Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(VigilColors.Surface2)
-                        .clickableNoRipple { showAdd = true }
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.Add, contentDescription = null, tint = VigilColors.Primary, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("إضافة شخص", color = VigilColors.Primary, style = MaterialTheme.typography.labelSmall)
-                }
-            }
+                SecondaryButton("إضافة شخص", tone = VigilColors.Primary) { showAdd = true }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "أي حد مش في القائمة، البوت بيتجاهله تماماً ومش بيرد عليه.",
+                    color = VigilColors.Warn,
+                    style = MaterialTheme.typography.bodySmall,
+                )
         }
 
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
-                SectionTitle("الأدلة المحفوظة", "${evidenceItems.size}/100")
+        Section("الأدلة المحفوظة", "${evidenceItems.size}/100") {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "اختار صورة أو فيديو أو ملف صوتي من جهازك. الملف بيتشفّر محليًا قبل إضافته لطابور الإرسال إلى وجهاتك المضبوطة.",
-                    color = VigilColors.TextTertiary,
+                    color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(10.dp))
@@ -312,7 +312,7 @@ fun ControlScreen() {
                                         com.deeper.vigil.evidence.EvidenceDeliveryState.FAILED -> "فشل مؤقت — ستتم إعادة المحاولة"
                                         com.deeper.vigil.evidence.EvidenceDeliveryState.PENDING -> "في انتظار الإرسال أو اكتمال الوجهات"
                                     },
-                                    color = VigilColors.TextTertiary,
+                                    color = VigilColors.TextSecondary,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
@@ -328,12 +328,9 @@ fun ControlScreen() {
                         }
                     }
                 }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
+                Spacer(Modifier.height(16.dp))
+                Divider()
+                Spacer(Modifier.height(16.dp))
                 SectionTitle(
                     "نسخة الصور",
                     when (backup) {
@@ -346,59 +343,12 @@ fun ControlScreen() {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     "نسخة الصور لسه مش في النسخة دي، ومش هنعرض زرار من غير وظيفة وراه.",
-                    color = VigilColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconTile(Icons.Filled.Warning, VigilColors.Bad, VigilColors.Bad.copy(alpha = 0.12f), 38)
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    "أي حد مش في القائمة، البوت بيتجاهله تماماً ومش بيرد عليه.",
                     color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
-            }
         }
 
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
-                SectionTitle("آخر أوامر", "السجل كامل")
-                Spacer(Modifier.height(8.dp))
-                if (recentError.isNotEmpty()) {
-                    Text(recentError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
-                    Spacer(Modifier.height(6.dp))
-                }
-                if (recent.isEmpty() && recentError.isEmpty()) {
-                    Text(
-                        "لسه مفيش أوامر. أول أمر هيظهر هنا بوقته ومين بعته.",
-                        color = VigilColors.TextTertiary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                } else {
-                    recent.forEach { entry ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(entry.title, color = VigilColors.Text, style = MaterialTheme.typography.bodyMedium)
-                                Text(entry.actor, color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(
-                                SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(entry.at)),
-                                color = VigilColors.TextTertiary,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(90.dp))
+        Spacer(Modifier.height(24.dp))
     }
 
 
@@ -437,23 +387,25 @@ fun ControlScreen() {
 }
 
 @Composable
-private fun CommandRow(command: Command) {
-    val tone = if (command.destructive) VigilColors.Bad else VigilColors.Primary
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(9.dp))
-                .background(VigilColors.Surface2)
-                .padding(horizontal = 9.dp, vertical = 5.dp)
-        ) {
-            Text(
-                command.name,
-                color = tone,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.width(52.dp),
-            )
+private fun CommandGroup(title: String, vararg names: String) {
+    Section(title) {
+        COMMANDS.filter { it.name in names }.forEachIndexed { index, command ->
+            if (index > 0) Divider()
+            CommandRow(command)
         }
-        Spacer(Modifier.width(10.dp))
+    }
+}
+
+@Composable
+private fun CommandRow(command: Command) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            command.name,
+            color = if (command.destructive) VigilColors.Bad else VigilColors.Accent,
+            // Left-to-right so the slash stays in front of the command inside the Arabic layout.
+            style = MaterialTheme.typography.titleMedium.copy(textDirection = TextDirection.Ltr),
+            modifier = Modifier.width(96.dp),
+        )
         Text(command.description, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -470,15 +422,15 @@ private fun ContactRow(contact: TrustedContact, onRemove: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(contact.label, color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
-            Text(contact.value, color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+            Text(contact.value, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
         StatusChip(
             when (contact.channel) { ContactChannel.EMAIL -> "إيميل"; ContactChannel.PHONE -> "SMS"; ContactChannel.TELEGRAM -> "تيليجرام" },
             if (contact.channel == ContactChannel.EMAIL) VigilColors.TextSecondary else VigilColors.Ok,
         )
         Spacer(Modifier.width(8.dp))
-        Box(Modifier.size(28.dp).clickableNoRipple(onRemove), contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.Clear, contentDescription = "حذف", tint = VigilColors.TextTertiary, modifier = Modifier.size(16.dp))
+        Box(Modifier.size(48.dp).clickableNoRipple(onRemove), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.Clear, contentDescription = "حذف", tint = VigilColors.TextSecondary, modifier = Modifier.size(16.dp))
         }
     }
 }

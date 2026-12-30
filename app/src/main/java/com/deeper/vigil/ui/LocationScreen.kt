@@ -1,5 +1,6 @@
 package com.deeper.vigil.ui
 
+import androidx.compose.foundation.layout.heightIn
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -65,11 +66,10 @@ fun LocationScreen() {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
     ) {
-        Spacer(Modifier.height(10.dp))
         ScreenHeader("الموقع")
-        Spacer(Modifier.height(14.dp))
+        Spacer(Modifier.height(16.dp))
 
-        VigilCard(Modifier.fillMaxWidth()) {
+        VigilCard(Modifier.fillMaxWidth(), rail = if (lastKnown != null) VigilColors.Ok else VigilColors.Warn) {
             Column {
                 SectionTitle("آخر موقع معروف")
                 Spacer(Modifier.height(6.dp))
@@ -95,7 +95,7 @@ fun LocationScreen() {
                 }
                 lastKnown?.let { location ->
                     Spacer(Modifier.height(8.dp))
-                    GhostButton("افتح في الخرائط") {
+                    SecondaryButton("افتح في الخرائط") {
                         runCatching {
                             context.startActivity(
                                 Intent(
@@ -109,14 +109,10 @@ fun LocationScreen() {
             }
         }
 
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
-                SectionTitle("سجل الموقع", "${history.size}")
-                Spacer(Modifier.height(4.dp))
+        Section("سجل الموقع", "${history.size}") {
                 Text(
                     "آخر مواقع التليفون سجلها وهو بيجيب موقع لسبب تاني، محفوظة مشفرة على التليفون بس وبتتمسح لوحدها بعد 30 يوم.",
-                    color = VigilColors.TextTertiary,
+                    color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (historyError.isNotEmpty()) {
@@ -145,12 +141,13 @@ fun LocationScreen() {
                                         )
                                     }
                                 }
-                                .padding(vertical = 6.dp),
+                                .heightIn(min = 56.dp)
+                                .padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    "https://maps.google.com/?q=${entry.latitude},${entry.longitude}",
+                                    String.format(Locale.US, "%.5f, %.5f", entry.latitude, entry.longitude),
                                     color = VigilColors.Text,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
@@ -159,36 +156,24 @@ fun LocationScreen() {
                                         append(LocationHistoryPolicy.sourceLabel(entry.source))
                                         entry.accuracyMeters?.let { append(" — الدقة: ${it.toInt()} متر") }
                                     },
-                                    color = VigilColors.TextTertiary,
+                                    color = VigilColors.TextSecondary,
                                     style = MaterialTheme.typography.bodySmall,
                                 )
                             }
                             Text(
-                                SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(entry.at)),
-                                color = VigilColors.TextTertiary,
+                                SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(entry.at)),
+                                color = VigilColors.TextSecondary,
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
                         Divider()
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(VigilColors.Surface2)
-                            .clickableNoRipple { showClearHistory = true }
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Filled.Clear, contentDescription = null, tint = VigilColors.Bad, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("مسح سجل الموقع", color = VigilColors.Bad, style = MaterialTheme.typography.labelSmall)
-                    }
+                    Spacer(Modifier.height(16.dp))
+                    SecondaryButton("مسح سجل الموقع", tone = VigilColors.Bad) { showClearHistory = true }
                 }
-            }
         }
 
-        Spacer(Modifier.height(90.dp))
+        Spacer(Modifier.height(24.dp))
     }
 
     if (showClearHistory) {
