@@ -36,11 +36,18 @@ data class EmailInlineImage(
 }
 
 /**
- * Minimal SMTP over TLS for Gmail app passwords.
- * Attachments are streamed in small Base64 chunks so large evidence files are not loaded in RAM.
+ * Only these replies are permanent: 535 (bad credentials) and 550/551/553
+ * (recipient rejected). Everything else — 421/450/451/452/503/552, any
+ * other 4xx/5xx, and malformed replies — is treated as transient so the
+ * delivery queue retries instead of giving up on evidence forever. Gmail
+ * uses 552/503 for temporary size/rate conditions, not permanent refusal.
  */
 internal fun isPermanentSmtpResponse(reply: String): Boolean =
-    reply.take(3).toIntOrNull()?.let { it in 500..599 } ?: false
+    reply.take(3).toIntOrNull() in setOf(535, 550, 551, 553)
+
+/** RCPT replies meaning this one recipient is undeliverable; drop and continue. */
+internal fun isRecipientPermanentlyRejected(reply: String): Boolean =
+    reply.take(3).toIntOrNull() in setOf(550, 551, 553)
 
 /**
  * Google displays app passwords in spaced groups (xxxx xxxx xxxx xxxx); the spaces are
@@ -49,6 +56,10 @@ internal fun isPermanentSmtpResponse(reply: String): Boolean =
 internal fun normalizeGmailAppPassword(value: String): String =
     value.filterNot { it.isWhitespace() }
 
+/**
+ * Minimal SMTP over TLS for Gmail app passwords.
+ * Attachments are streamed in small Base64 chunks so large evidence files are not loaded in RAM.
+ */
 object EmailSender {
 
     private const val HOST = "smtp.gmail.com"
@@ -194,11 +205,6 @@ object EmailSender {
                     if (!reply.startsWith(code)) throw smtpFailure(reply, code)
                 }
 
-                fun expectOneOf(vararg codes: String) {
-                    val reply = readReply()
-                    if (codes.none(reply::startsWith)) throw smtpFailure(reply, codes.joinToString(" or "))
-                }
-
                 fun command(line: String) {
                     writer.write(line + "\r\n")
                     writer.flush()
@@ -216,9 +222,25 @@ object EmailSender {
 
                 command("MAIL FROM:<$safeFrom>")
                 expect("250")
+                // A permanently rejected recipient (550/551/553) is dropped
+                // and the send continues to everyone else; the send only
+                // fails when no recipient at all was accepted. Any other
+                // RCPT error keeps the previous fail-fast behavior.
+                val acceptedRecipients = mutableListOf<String>()
+                var lastRecipientRejection: String? = null
                 safeRecipients.forEach { recipient ->
                     command("RCPT TO:<$recipient>")
-                    expectOneOf("250", "251")
+                    val reply = readReply()
+                    when {
+                        reply.startsWith("250") || reply.startsWith("251") ->
+                            acceptedRecipients.add(recipient)
+                        isRecipientPermanentlyRejected(reply) ->
+                            lastRecipientRejection = reply
+                        else -> throw smtpFailure(reply, "250 or 251")
+                    }
+                }
+                if (acceptedRecipients.isEmpty()) {
+                    throw smtpFailure(lastRecipientRejection ?: "550 No recipient accepted", "250 or 251")
                 }
 
                 command("DATA")
@@ -261,7 +283,7 @@ object EmailSender {
                 }
 
                 writer.write("From: Vigil <$safeFrom>\r\n")
-                writer.write("To: ${safeRecipients.joinToString(", ")}\r\n")
+                writer.write("To: ${acceptedRecipients.joinToString(", ")}\r\n")
                 writer.write("Subject: ${encodeSubject(safeSubject)}\r\n")
                 writer.write("MIME-Version: 1.0\r\n")
                 if (attachments.isEmpty()) {
@@ -311,7 +333,10 @@ object EmailSender {
                 }
             )
         } else {
-            IOException("SMTP expected $expected but received a temporary or invalid response")
+            IOException(
+                "SMTP expected $expected but received a temporary or invalid response" +
+                    (responseCode?.let { " (code $it)" } ?: "")
+            )
         }
     }
 

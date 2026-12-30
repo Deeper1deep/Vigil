@@ -60,15 +60,41 @@ class EmailSenderConfigurationTest {
     }
 
     @Test
-    fun smtpFiveHundredResponsesArePermanent() {
+    fun onlyCredentialAndRecipientSmtpResponsesArePermanent() {
+        // Intentionally changed: 552 used to count as permanent, but Gmail
+        // also uses it for temporary size/rate conditions, so evidence was
+        // being given up on forever. Only 535/550/551/553 are permanent now.
         org.junit.Assert.assertTrue(isPermanentSmtpResponse("535 Authentication failed"))
-        org.junit.Assert.assertTrue(isPermanentSmtpResponse("552 Message size exceeded"))
+        org.junit.Assert.assertTrue(isPermanentSmtpResponse("550 Mailbox unavailable"))
+        org.junit.Assert.assertTrue(isPermanentSmtpResponse("551 User not local"))
+        org.junit.Assert.assertTrue(isPermanentSmtpResponse("553 Mailbox name not allowed"))
     }
 
     @Test
-    fun smtpFourHundredAndMalformedResponsesRemainRetryable() {
-        org.junit.Assert.assertFalse(isPermanentSmtpResponse("451 Temporary local problem"))
-        org.junit.Assert.assertFalse(isPermanentSmtpResponse("not an SMTP response"))
+    fun transientAndUnknownSmtpResponsesRemainRetryable() {
+        for (reply in listOf(
+            "421 Service not available",
+            "450 Mailbox busy",
+            "451 Temporary local problem",
+            "452 Too many recipients",
+            "503 Bad sequence of commands",
+            "552 Message size exceeded",
+            "554 Transaction failed",
+            "not an SMTP response",
+            "",
+        )) {
+            org.junit.Assert.assertFalse(reply, isPermanentSmtpResponse(reply))
+        }
+    }
+
+    @Test
+    fun onlyRecipientRejectionsDropASingleRecipient() {
+        org.junit.Assert.assertTrue(isRecipientPermanentlyRejected("550 Mailbox unavailable"))
+        org.junit.Assert.assertTrue(isRecipientPermanentlyRejected("551 User not local"))
+        org.junit.Assert.assertTrue(isRecipientPermanentlyRejected("553 Mailbox name not allowed"))
+        org.junit.Assert.assertFalse(isRecipientPermanentlyRejected("535 Authentication failed"))
+        org.junit.Assert.assertFalse(isRecipientPermanentlyRejected("450 Mailbox busy"))
+        org.junit.Assert.assertFalse(isRecipientPermanentlyRejected("250 OK"))
     }
 
     @Test

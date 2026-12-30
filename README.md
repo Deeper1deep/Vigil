@@ -17,3 +17,7 @@ Use Android Studio or the repository's GitHub Actions workflow. Release signing 
 ## Security
 
 Read SECURITY_REVIEW.md before testing or releasing. This project is not vulnerability-free; the review records verified protections, platform limitations, and outstanding validation.
+
+## Audit fixes (1.0.13)
+
+Dead Mode code entry is masked and shares the app lockout (5 tries, then doubling delay); trivial PINs are rejected when set and the wipe code must differ from the lock code. Evidence email goes to the owner's alert address only — trusted contacts receive plain alerts, never evidence, and cannot send commands. The front photo is sent to Telegram immediately during the capture sequence (grouped email still follows at the end), a capture journal re-queues remaining steps if the process is killed mid-sequence, and the evidence store evicts oldest delivered items instead of failing capture when full. Fresh installs default to the visible service mode. Permanently failed evidence can be retried from the log screen and auto-recovers when credentials change.

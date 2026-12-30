@@ -40,6 +40,9 @@ object EntryNotification {
             .setContentTitle("Vigil")
             .setContentText("اضغط هنا لفتح التطبيق")
             .setContentIntent(open)
+            // This notification is the way back in when the icon is hidden; it must not
+            // advertise that on the lock screen.
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setOngoing(true)
             .setShowWhen(false)
             .build()

@@ -3,7 +3,6 @@ package com.deeper.vigil.evidence
 import android.content.Context
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.LogEntry
-import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.notify.EmailAttachment
 import com.deeper.vigil.notify.EmailInlineImage
@@ -56,6 +55,13 @@ internal fun telegramUploadRoute(
     }
 }
 
+/** Short hash identifying a credential in delivery metadata; never the secret itself. */
+private fun secretFingerprint(secret: String): String =
+    MessageDigest.getInstance("SHA-256")
+        .digest(secret.toByteArray(Charsets.UTF_8))
+        .take(8)
+        .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
+
 object EvidenceDelivery {
 
     /** One pending record plus its decrypted delivery copy and outcome state. */
@@ -75,43 +81,63 @@ object EvidenceDelivery {
             get() = item.file.length() + (preview?.bytes?.size?.toLong() ?: 0L)
     }
 
+    /**
+     * Delivers pending evidence to the configured owner destinations.
+     *
+     * With [telegramOnly] the email channel is skipped entirely: the capture
+     * flow uses this right after the front photo is saved so the owner sees
+     * it immediately on Telegram, while the grouped email still goes out
+     * once at the end of the sequence. Per-target bookkeeping prevents
+     * duplicates either way, and a telegram-only run never marks a record
+     * DELIVERED while its email target is still unresolved.
+     */
     @Synchronized
-    fun deliverPending(context: Context): EvidenceDeliverySummary {
+    fun deliverPending(context: Context, telegramOnly: Boolean = false): EvidenceDeliverySummary {
         val appContext = context.applicationContext
         val store = EvidenceStore(appContext)
         // This method is synchronized, so another in-process delivery cannot be using a copy.
         store.cleanupStaleDeliveryFiles()
         val settings = VigilSettings(appContext)
-        val contacts = TrustedContacts(appContext)
         val token = settings.telegramBotToken
         val chatId = settings.ownerChatId
-        val tokenFingerprint = if (token.isNotBlank()) {
-            MessageDigest.getInstance("SHA-256")
-                .digest(token.toByteArray(Charsets.UTF_8))
-                .take(8)
-                .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
-        } else {
-            ""
-        }
-        // Keep only a short hash in delivery metadata; never persist the bot token itself.
+        // Keep only a short hash in delivery metadata; never persist secrets themselves.
         val telegramTarget = if (token.isNotBlank() && chatId.isNotBlank()) {
-            "telegram:$chatId:$tokenFingerprint"
+            "telegram:$chatId:${secretFingerprint(token)}"
         } else {
             null
         }
-        val emailRecipients = if (settings.emailConfigured) {
-            buildList {
-                if (settings.alertEmail.isNotBlank()) add(settings.alertEmail)
-                addAll(contacts.emails())
-            }.distinct()
+        // Evidence email is owner-only: trusted contacts still receive plain
+        // alerts via AlertDispatcher, but never evidence attachments. With
+        // no owner alert email (or no SMTP credentials) there is no email
+        // target at all and Telegram delivery is unaffected.
+        val alertEmail = settings.alertEmail.trim()
+        val smtpUser = settings.smtpUser.trim()
+        val emailRecipients = if (
+            alertEmail.isNotBlank() && smtpUser.isNotBlank() && settings.smtpPassword.isNotBlank()
+        ) {
+            listOf(alertEmail)
         } else {
             emptyList()
         }
-        val emailTarget = emailRecipients.takeIf { it.isNotEmpty() }
-            ?.let { "email:${it.sorted().joinToString(",")}" }
+        // The SMTP user and a password fingerprint are part of the target key
+        // so a credential change produces a new key; stale permanent failures
+        // against the old key are then cleared below instead of blocking
+        // delivery forever.
+        val emailTarget = emailRecipients.takeIf { it.isNotEmpty() }?.let {
+            "email:${smtpUser.lowercase()}:${alertEmail.lowercase()}:" +
+                secretFingerprint(settings.smtpPassword)
+        }
+        // Full configured set drives stale-failure clearing and final state;
+        // a telegram-only run attempts only Telegram but must not treat the
+        // skipped email target as stale or resolved.
         val targets = listOfNotNull(telegramTarget, emailTarget)
         if (targets.isEmpty()) {
             return EvidenceDeliverySummary(0, 0, "No owner Telegram chat or email destination is configured")
+        }
+        store.clearStalePermanentlyFailedTargets(targets.toSet())
+        val attemptedTargets = if (telegramOnly) listOfNotNull(telegramTarget) else targets
+        if (attemptedTargets.isEmpty()) {
+            return EvidenceDeliverySummary(0, 0, "No owner Telegram chat is configured")
         }
 
         var delivered = 0
@@ -121,7 +147,7 @@ object EvidenceDelivery {
         // files of an event together, and each copy is deleted in finally.
         val pending = mutableListOf<PendingItem>()
         try {
-            store.pending(targets.toSet()).forEach { record ->
+            store.pending(attemptedTargets.toSet()).forEach { record ->
                 val file = try {
                     store.fileFor(record) ?: throw IOException("Evidence file is missing or changed")
                 } catch (error: Exception) {
@@ -155,8 +181,9 @@ object EvidenceDelivery {
             }
 
             // Email is grouped: one card per capture event with inline
-            // previews, instead of one email per file.
-            if (emailTarget != null) {
+            // previews, instead of one email per file. A telegram-only run
+            // leaves every email target untouched for the grouped send.
+            if (!telegramOnly && emailTarget != null) {
                 deliverGroupedEmail(
                     store = store,
                     settings = settings,
@@ -197,6 +224,11 @@ object EvidenceDelivery {
                 } else if (item.hadFailure) {
                     store.markFailed(record.id, item.lastError)
                     failed++
+                } else if (telegramOnly) {
+                    // Telegram is resolved but the grouped email is still
+                    // owed: leave the record pending (markTargetDelivered /
+                    // markTargetPermanentlyFailed already set PENDING) so
+                    // the sequence-end run sends the email exactly once.
                 } else {
                     store.markFailed(record.id, "One or more destinations are not configured")
                     failed++

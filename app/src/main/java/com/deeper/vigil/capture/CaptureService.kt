@@ -57,6 +57,9 @@ class CaptureService : Service() {
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var running = false
     @Volatile private var stopRequested = false
+
+    /** Owner pressed Stop/disabled the feature, as opposed to the system destroying us. */
+    @Volatile private var ownerStopRequested = false
     @Volatile private var captureTask: Future<*>? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -77,9 +80,11 @@ class CaptureService : Service() {
                 // end any capture, disarm, and do not retry pending steps behind their back.
                 armed = false
                 stopRequested = true
+                ownerStopRequested = true
                 captureTask?.cancel(true)
                 settings.pendingCapture = false
                 settings.pendingCaptureSteps = emptySet()
+                settings.captureJournal = ""
                 cancelPendingNotification()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf(startId)
@@ -93,6 +98,10 @@ class CaptureService : Service() {
                     armed = false
                     stopSelf(startId)
                     return START_NOT_STICKY
+                }
+                if (!running) {
+                    sweepStaleCaptureFiles(this)
+                    recoverJournal(this)
                 }
                 val plan = CapturePolicy.plan(
                     settings.capturePhotos,
@@ -141,6 +150,8 @@ class CaptureService : Service() {
             settings.captureAudio,
         )
         if (running) return if (armed) START_STICKY else START_NOT_STICKY
+        sweepStaleCaptureFiles(this)
+        recoverJournal(this)
         if (!settings.dualCameraEvidenceEnabled) {
             // A trigger must never queue or notify while the owner has the feature off.
             if (!armed) stopSelf(startId)
@@ -174,6 +185,7 @@ class CaptureService : Service() {
         // Reset cancellation only when a genuinely new capture task is about to start.
         // A duplicate start must never undo a Stop request for the active task.
         stopRequested = false
+        ownerStopRequested = false
         submitCapture(force, onlySteps, retryAttempt)
         return if (armed) START_STICKY else START_NOT_STICKY
     }
@@ -192,11 +204,13 @@ class CaptureService : Service() {
     ) {
         if (running) return
         running = true
+        captureActive = true
         captureTask = executor.submit {
             try {
                 runCapture(force, onlySteps, retryAttempt)
             } finally {
                 running = false
+                captureActive = false
                 if (armed && VigilSettings(this).dualCameraEvidenceEnabled) {
                     // Stay armed for the next trigger; only the notification text changes.
                     updateNotification(capturing = false)
@@ -257,6 +271,8 @@ class CaptureService : Service() {
                 }
             )
             .setOngoing(true)
+            // Never reveal on a secure lock screen that evidence capture is armed/running.
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .addAction(android.R.drawable.ic_media_pause, "إيقاف", stopIntent)
             .build()
     }
@@ -310,7 +326,11 @@ class CaptureService : Service() {
         val eventId = "capture-$now"
         val store = EvidenceStore(this)
         var saved = 0
+        val savedSteps = mutableListOf<CapturePolicy.Step>()
         val failed = mutableListOf<CapturePolicy.Step>()
+        // Journal the plan (commit) before the first step: if the process is killed
+        // mid-sequence, recovery queues exactly the steps not yet completed.
+        settings.captureJournal = CaptureJournal.encode(eventId, plan, emptyList())
         for (step in plan) {
             if (stopRequested || Thread.currentThread().isInterrupted) break
             val result = runCatching { captureStep(step) }
@@ -324,7 +344,25 @@ class CaptureService : Service() {
             try {
                 store.importFromFile(file, mediaTypeOf(step), eventId, step.name.lowercase())
                 saved++
+                savedSteps += step
+                settings.captureJournal =
+                    CaptureJournal.encode(eventId, plan, savedSteps)
                 log("اتسجل دليل", stepLabel(step))
+                if (step == CapturePolicy.Step.FRONT_PHOTO) {
+                    // Send the front photo to Telegram immediately, on its own thread, so
+                    // the owner sees the intruder while video/audio are still recording.
+                    // The full delivery at the end of the sequence remains the backstop.
+                    runCatching {
+                        Thread {
+                            runCatching {
+                                EvidenceDelivery.deliverPending(
+                                    applicationContext,
+                                    telegramOnly = true,
+                                )
+                            }
+                        }.apply { isDaemon = true }.start()
+                    }
+                }
             } catch (error: Exception) {
                 failed += step
                 log("تعذر حفظ دليل", "${stepLabel(step)}: ${error.message}")
@@ -332,15 +370,26 @@ class CaptureService : Service() {
                 file.delete()
             }
         }
-        if (stopRequested) return
+        if (stopRequested) {
+            // Owner stopped it: remaining steps must not be resurrected by recovery.
+            // A system destroy also sets stopRequested (onDestroy) but is not the owner's
+            // choice, so the journal stays and recovery re-queues the remaining steps.
+            if (ownerStopRequested) settings.captureJournal = ""
+            return
+        }
+        settings.captureJournal = ""
         if (saved > 0) {
             runCatching { EvidenceDelivery.deliverPending(applicationContext) }
         }
+        // Steps recovered from a killed sequence may already be pending; a sequence must
+        // only clear the pending steps it actually saved, never lose the rest.
+        val stillPending = (settings.pendingCaptureSteps - savedSteps.map { it.name }.toSet()) +
+            failed.map { it.name }
         if (failed.isNotEmpty()) {
             // Keep failed steps pending on both the initial attempt and an unlock retry.
             // A retry must never erase a video that failed while the camera was unavailable.
             settings.pendingCapture = true
-            settings.pendingCaptureSteps = failed.map { it.name }.toSet()
+            settings.pendingCaptureSteps = stillPending
             if (saved == 0) settings.lastCaptureAt = 0L
             log("أدلة معلقة", "لسه ${failed.size} دليل ما اتسجلش")
             if (armed && retryAttempt == 0) {
@@ -351,6 +400,7 @@ class CaptureService : Service() {
                     {
                         if (armed && VigilSettings(this).dualCameraEvidenceEnabled) {
                             stopRequested = false
+                            ownerStopRequested = false
                             updateNotification(capturing = true)
                             submitCapture(force = true, onlySteps = retrySteps, retryAttempt = 1)
                         }
@@ -358,8 +408,15 @@ class CaptureService : Service() {
                     RETRY_DELAY_MS,
                 )
             } else {
-                queuePendingCapture(this, settings, failed)
+                queuePendingCapture(
+                    this,
+                    settings,
+                    CapturePolicy.orderedSteps(stillPending),
+                )
             }
+        } else if (stillPending.isNotEmpty()) {
+            settings.pendingCapture = true
+            settings.pendingCaptureSteps = stillPending
         } else {
             settings.pendingCapture = false
             settings.pendingCaptureSteps = emptySet()
@@ -511,7 +568,7 @@ class CaptureService : Service() {
             session.capture(request, null, handler)
             check(latch.await(15, TimeUnit.SECONDS)) { "الصورة ما اتاخدتش" }
             val data = bytes ?: throw IllegalStateException("الصورة فاضية")
-            return File(cacheDir, "capture-${System.currentTimeMillis()}.jpg").apply {
+            return captureTempFile("jpg").apply {
                 writeBytes(data)
             }
         } finally {
@@ -540,7 +597,7 @@ class CaptureService : Service() {
     private fun recordVideo(front: Boolean): File {
         val thread = HandlerThread("vigil-video").apply { start() }
         val handler = Handler(thread.looper)
-        val file = File(cacheDir, "capture-${System.currentTimeMillis()}.mp4")
+        val file = captureTempFile("mp4")
         val id = cameraId(front)
         val size = supportedVideoSize(id)
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
@@ -590,7 +647,7 @@ class CaptureService : Service() {
 
     private fun recordAudio(): File {
         check(hasPermission(Manifest.permission.RECORD_AUDIO)) { "صلاحية المايك مش ممنوحة" }
-        val file = File(cacheDir, "capture-${System.currentTimeMillis()}.m4a")
+        val file = captureTempFile("m4a")
         val recorder = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(this) else @Suppress("DEPRECATION") MediaRecorder()
         var recordingCompleted = false
         try {
@@ -614,6 +671,13 @@ class CaptureService : Service() {
         }
     }
 
+    /**
+     * Plaintext capture temps live in noBackupFilesDir (never backed up, unlike cacheDir
+     * content that some backup/restore paths can carry) and are deleted after encryption.
+     */
+    private fun captureTempFile(extension: String): File =
+        File(noBackupFilesDir, "capture-${System.currentTimeMillis()}-${System.nanoTime()}.$extension")
+
     private fun log(title: String, detail: String) {
         runCatching {
             EventLog(this).tryAdd(LogEntry(System.currentTimeMillis(), title, detail, "التصوير"))
@@ -634,9 +698,66 @@ class CaptureService : Service() {
         private const val EXTRA_RETRY = "retry"
         private const val EXTRA_STEPS = "steps"
         private const val RETRY_DELAY_MS = 15_000L
+        private const val STALE_TEMP_MS = 30 * 60_000L
 
         @Volatile
         private var armed = false
+
+        /** True while a capture sequence is executing; guards journal recovery. */
+        @Volatile
+        private var captureActive = false
+
+        /**
+         * If a previous sequence was killed mid-capture, queue its remaining steps via the
+         * pending-capture mechanism (tap notification / ticker retry) and clear the journal.
+         * Completed steps are never re-queued. No-op while a sequence is running, since the
+         * journal then belongs to that live sequence. Cooldown is untouched: lastCaptureAt
+         * was already committed when the killed sequence started.
+         */
+        fun recoverJournal(context: Context) {
+            if (captureActive) return
+            runCatching {
+                val settings = VigilSettings(context)
+                val journal = CaptureJournal.decode(settings.captureJournal) ?: return@runCatching
+                val remaining = journal.remaining
+                settings.captureJournal = ""
+                // Feature switched off after the kill: never queue or notify behind the
+                // owner's back; the journal is simply discarded.
+                if (!settings.dualCameraEvidenceEnabled) return@runCatching
+                if (remaining.isEmpty()) return@runCatching
+                val union = CapturePolicy.orderedSteps(
+                    settings.pendingCaptureSteps + remaining.map { it.name }
+                )
+                queuePendingCapture(context, settings, union)
+                EventLog(context).tryAdd(
+                    LogEntry(
+                        System.currentTimeMillis(),
+                        "أدلة معلقة من تسجيل اتقطع",
+                        "التسجيل وقف في النص، ولسه ${remaining.size} خطوة معلقة: " +
+                            remaining.joinToString("، ") { it.name },
+                        "التصوير",
+                    )
+                )
+            }
+        }
+
+        /**
+         * Deletes stale plaintext capture temps (current noBackupFilesDir location and the
+         * legacy cacheDir one). Age-guarded so a live sequence's file is never touched.
+         */
+        fun sweepStaleCaptureFiles(context: Context) {
+            runCatching {
+                val cutoff = System.currentTimeMillis() - STALE_TEMP_MS
+                listOf(context.noBackupFilesDir, context.cacheDir).forEach { dir ->
+                    dir?.listFiles()
+                        ?.filter {
+                            it.isFile && it.name.startsWith("capture-") &&
+                                it.lastModified() in 1 until cutoff
+                        }
+                        ?.forEach { runCatching { it.delete() } }
+                }
+            }
+        }
 
         /** True while the visible camera|microphone service is promoted and idle-ready. */
         fun isArmed(): Boolean = armed
@@ -657,6 +778,8 @@ class CaptureService : Service() {
         fun arm(context: Context): Boolean {
             val settings = VigilSettings(context)
             if (!settings.dualCameraEvidenceEnabled) return false
+            sweepStaleCaptureFiles(context)
+            recoverJournal(context)
             val intent = Intent(context, CaptureService::class.java).setAction(ACTION_ARM)
             return runCatching {
                 ContextCompat.startForegroundService(context, intent)
@@ -681,6 +804,10 @@ class CaptureService : Service() {
          * run the whole sequence, never just a leftover pending subset.
          */
         fun start(context: Context, force: Boolean = false, fullPlan: Boolean = false) {
+            // A killed sequence's remaining steps join the pending set first, so neither
+            // the pending-subset path nor the queue-full-plan fallback can lose them or
+            // re-capture steps that already completed.
+            recoverJournal(context)
             val settings = VigilSettings(context)
             val intent = Intent(context, CaptureService::class.java)
                 .setAction(ACTION_CAPTURE)
@@ -766,11 +893,58 @@ class CaptureService : Service() {
                     .setContentTitle("Vigil: أدلة معلقة")
                     .setContentText("اضغط لبدء تسجيل الصورة والفيديو والصوت دلوقتي")
                     .setContentIntent(pendingIntent)
+                    .setVisibility(Notification.VISIBILITY_SECRET)
                     .setAutoCancel(true)
                     .setOnlyAlertOnce(true)
                     .build()
                 manager.notify(PENDING_NOTIFICATION_ID, notification)
             }
         }
+    }
+}
+
+/**
+ * Pure encode/decode for the capture journal persisted in VigilSettings.captureJournal:
+ * `eventId|PLAN,STEPS|COMPLETED,STEPS`. Kept Android-free so it is unit-testable.
+ */
+internal object CaptureJournal {
+
+    data class Entry(
+        val eventId: String,
+        val plan: List<CapturePolicy.Step>,
+        val completed: List<CapturePolicy.Step>,
+    ) {
+        /** Plan steps not yet saved, in plan order; these are what recovery re-queues. */
+        val remaining: List<CapturePolicy.Step>
+            get() = plan.filter { it !in completed }
+    }
+
+    fun encode(
+        eventId: String,
+        plan: List<CapturePolicy.Step>,
+        completed: List<CapturePolicy.Step>,
+    ): String = listOf(
+        eventId,
+        plan.joinToString(",") { it.name },
+        completed.joinToString(",") { it.name },
+    ).joinToString("|")
+
+    /** Null for empty/malformed journals: recovery then simply has nothing to re-queue. */
+    fun decode(raw: String): Entry? {
+        if (raw.isBlank()) return null
+        val parts = raw.split("|")
+        if (parts.size != 3 || parts[0].isBlank()) return null
+        val plan = parseSteps(parts[1]) ?: return null
+        if (plan.isEmpty()) return null
+        val completed = parseSteps(parts[2]) ?: return null
+        return Entry(parts[0], plan, completed.filter { it in plan })
+    }
+
+    private fun parseSteps(raw: String): List<CapturePolicy.Step>? {
+        if (raw.isBlank()) return emptyList()
+        val steps = raw.split(",").map { name ->
+            CapturePolicy.Step.entries.firstOrNull { it.name == name } ?: return null
+        }
+        return steps.distinct()
     }
 }

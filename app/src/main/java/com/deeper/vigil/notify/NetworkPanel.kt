@@ -45,6 +45,8 @@ object NetworkPanel {
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentTitle("شبكة التليفون")
             .setContentText("وضع الطيران أو البيانات: اضغط لفتح الإعداد")
+            // The actions open network settings; keep them off the lock screen.
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setAutoCancel(true)
             .addAction(Notification.Action.Builder(null, "وضع الطيران", airplane).build())
             .addAction(Notification.Action.Builder(null, "بيانات الموبايل", data).build())

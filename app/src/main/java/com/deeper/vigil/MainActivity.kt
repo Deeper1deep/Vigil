@@ -1,6 +1,5 @@
 package com.deeper.vigil
 
-import android.app.Activity
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -57,6 +56,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The whole window, every screen: settings show the bot token, the SMS secret and
+        // contacts, and the lock screen shows the owner's number. None of it belongs in a
+        // screenshot, a screen recording, or the Recents thumbnail.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         // Every start reconciles the icon with the saved choice, so an update or a crash can never
         // leave the phone with no icon and no way back in.
         com.deeper.vigil.security.LauncherControl.apply(this)
@@ -125,7 +128,7 @@ private fun SetLockCodeScreen(settings: VigilSettings, onDone: () -> Unit) {
             Text("اعمل كود قفل الأول", color = VigilColors.Text,
                 style = androidx.compose.material3.MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(8.dp))
-            Text("من غير كود أي حد يمسك التليفون يقدر يغيّر إعدادات الحماية. اختار كود من 4 لـ8 أرقام.",
+            Text("من غير كود أي حد يمسك التليفون يقدر يغيّر إعدادات الحماية. اختار كود من 4 لـ8 أرقام، وبلاش أرقام متسلسلة أو مكررة زي 1234 أو 1111.",
                 color = VigilColors.TextSecondary)
             Spacer(Modifier.height(16.dp))
             androidx.compose.material3.OutlinedTextField(
@@ -158,6 +161,12 @@ private fun SetLockCodeScreen(settings: VigilSettings, onDone: () -> Unit) {
                 when {
                     code.length < 4 -> error = "الكود لازم يكون 4 أرقام على الأقل."
                     code != confirm -> error = "الكودين مش زي بعض. جرّب تاني."
+                    com.deeper.vigil.security.CodePolicy.isTrivial(code) ->
+                        error = "الكود سهل التخمين (زي 1234 أو 1111). اختار كود أصعب شوية."
+                    // Normally no wipe code exists yet; if one does, the two must differ.
+                    settings.hasWipeCode &&
+                        com.deeper.vigil.security.SecretHash.verify(code, settings.wipeCodeHash) ->
+                        error = "كود القفل لازم يكون مختلف عن كود المسح. اختار كود تاني للقفل."
                     else -> {
                         settings.lockCodeHash = com.deeper.vigil.security.SecretHash.hash(code)
                         settings.lockCodeLength = code.length
@@ -232,15 +241,6 @@ private fun VigilApp() {
         val captureSettings = VigilSettings(context)
         if (captureSettings.dualCameraEvidenceEnabled && captureSettings.pendingCapture) {
             com.deeper.vigil.capture.CaptureService.start(context, force = true)
-        }
-    }
-
-    LaunchedEffect(showOnboarding, tab) {
-        val window = (context as? Activity)?.window ?: return@LaunchedEffect
-        if (showOnboarding || tab == 4) {
-            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 

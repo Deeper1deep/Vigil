@@ -158,7 +158,17 @@ fun ControlScreen() {
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
-            StatusChip("مش متصل لسه", VigilColors.Warn)
+            StatusChip(
+                when (botState) {
+                    BotState.READY -> "متصل"
+                    BotState.NO_TOKEN -> "مفيش توكن"
+                    BotState.NO_NETWORK -> "مفيش إنترنت"
+                    BotState.REJECTED -> "التوكن مرفوض"
+                    BotState.WAITING_FOR_OWNER -> "مستني ربط المالك"
+                    BotState.UNKNOWN -> "بيتأكد…"
+                },
+                if (botState == BotState.READY) VigilColors.Ok else VigilColors.Warn,
+            )
         }
 
         Spacer(Modifier.height(14.dp))
@@ -208,7 +218,7 @@ fun ControlScreen() {
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "التليجرام: يبعت أوامر وتوصله التنبيهات. الإيميل: توصله التنبيهات بس.",
+                    "الأشخاص الموثوقين بيستقبلوا التنبيهات بس، تليجرام أو إيميل. الأوامر منك انت بس، من شاتك الخاص مع البوت.",
                     color = VigilColors.TextTertiary,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -462,7 +472,7 @@ private fun ContactRow(contact: TrustedContact, onRemove: () -> Unit) {
             Text(contact.value, color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
         }
         StatusChip(
-            if (contact.channel == ContactChannel.EMAIL) "إيميل" else "أوامر",
+            if (contact.channel == ContactChannel.EMAIL) "إيميل" else "تيليجرام",
             if (contact.channel == ContactChannel.EMAIL) VigilColors.TextSecondary else VigilColors.Ok,
         )
         Spacer(Modifier.width(8.dp))
@@ -486,7 +496,7 @@ private fun AddContactDialog(onDismiss: () -> Unit, onAdd: (String, String) -> U
         text = {
             Column {
                 Text(
-                    "التليجرام بياخد أوامر وتنبيهات، والإيميل بياخد تنبيهات بس.",
+                    "الشخص الموثوق بيستقبل التنبيهات بس، سواء تليجرام أو إيميل. الأوامر بتتقبل منك انت بس.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(12.dp))

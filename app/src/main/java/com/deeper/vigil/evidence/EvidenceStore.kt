@@ -10,6 +10,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.UUID
 import com.deeper.vigil.location.LocationHelper
+import com.deeper.vigil.data.EventLog
+import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.SecureStore
 
 /**
@@ -109,6 +111,134 @@ internal fun hasUnresolvedDeliveryTarget(record: EvidenceRecord, targets: Set<St
     }
 
 /**
+ * Picks the oldest DELIVERED records to evict so one more import of
+ * [incomingBytes] fits under both caps. Undelivered records are never
+ * evicted: when even evicting every delivered record cannot make room this
+ * returns null and the caller keeps the existing "queue full" failure.
+ * Returns an empty list when the import already fits.
+ */
+internal fun selectDeliveredEvictions(
+    records: List<EvidenceRecord>,
+    incomingBytes: Long,
+    maxItems: Int = EvidenceStore.MAX_ITEMS,
+    maxTotalBytes: Long = EvidenceStore.MAX_TOTAL_BYTES,
+): List<EvidenceRecord>? {
+    require(incomingBytes >= 0L) { "incomingBytes cannot be negative" }
+    require(maxItems > 0) { "maxItems must be positive" }
+    require(maxTotalBytes > 0L) { "maxTotalBytes must be positive" }
+    var remainingItems = records.size
+    var remainingBytes = records.sumOf { it.sizeBytes }
+    fun fits(): Boolean =
+        remainingItems + 1 <= maxItems && remainingBytes + incomingBytes <= maxTotalBytes
+    if (fits()) return emptyList()
+    val evictions = mutableListOf<EvidenceRecord>()
+    val deliveredOldestFirst = records
+        .filter { it.state == EvidenceDeliveryState.DELIVERED }
+        .sortedBy { it.createdAt }
+    for (candidate in deliveredOldestFirst) {
+        evictions.add(candidate)
+        remainingItems--
+        remainingBytes -= candidate.sizeBytes
+        if (fits()) return evictions
+    }
+    return null
+}
+
+/** Manual recovery: forget every permanent failure so the record retries. */
+internal fun clearPermanentFailures(record: EvidenceRecord): EvidenceRecord =
+    if (record.permanentlyFailedTargets.isEmpty()) {
+        record
+    } else {
+        record.copy(
+            permanentlyFailedTargets = emptySet(),
+            state = if (record.state == EvidenceDeliveryState.FAILED_PERMANENT) {
+                EvidenceDeliveryState.PENDING
+            } else {
+                record.state
+            },
+        )
+    }
+
+/**
+ * Reconciles one record against the currently configured delivery targets.
+ *
+ * A permanently-failed target that is no longer configured is stale — the
+ * owner changed the SMTP account/recipient or the Telegram bot/chat since
+ * the failure — so it is cleared and the record becomes retryable against
+ * the current targets. A delivered target for the same destination under an
+ * old key (same Telegram chat, same email recipient, different credentials)
+ * is renamed to the current key instead of re-sending a duplicate. When
+ * every current target has the file, the record is DELIVERED even if it was
+ * previously stuck at FAILED_PERMANENT over a stale target.
+ */
+internal fun reconcileRecordTargets(
+    record: EvidenceRecord,
+    currentTargets: Set<String>,
+): EvidenceRecord {
+    if (currentTargets.isEmpty()) return record
+    val keptPermanent = record.permanentlyFailedTargets.intersect(currentTargets)
+    var delivered = record.deliveredTargets
+    for (target in currentTargets) {
+        if (target in delivered) continue
+        val equivalent = delivered.firstOrNull { stale ->
+            stale !in currentTargets && isSameDeliveryDestination(stale, target)
+        }
+        if (equivalent != null) delivered = delivered - equivalent + target
+    }
+    val state = when {
+        record.state == EvidenceDeliveryState.DELIVERED -> record.state
+        currentTargets.all { it in delivered } -> EvidenceDeliveryState.DELIVERED
+        record.state == EvidenceDeliveryState.FAILED_PERMANENT &&
+            currentTargets.any { it !in delivered && it !in keptPermanent } ->
+            EvidenceDeliveryState.PENDING
+        else -> record.state
+    }
+    return if (
+        keptPermanent == record.permanentlyFailedTargets &&
+        delivered == record.deliveredTargets &&
+        state == record.state
+    ) {
+        record
+    } else {
+        record.copy(
+            state = state,
+            deliveredTargets = delivered,
+            permanentlyFailedTargets = keptPermanent,
+        )
+    }
+}
+
+private fun isSameDeliveryDestination(stale: String, current: String): Boolean {
+    if (stale.startsWith("telegram:") && current.startsWith("telegram:")) {
+        val staleChat = telegramChatId(stale)
+        return staleChat != null && staleChat == telegramChatId(current)
+    }
+    if (stale.startsWith("email:") && current.startsWith("email:")) {
+        val recipient = emailTargetRecipients(current).singleOrNull() ?: return false
+        return recipient in emailTargetRecipients(stale)
+    }
+    return false
+}
+
+/** "telegram:<chatId>:<token fingerprint>"; older keys may omit the fingerprint. */
+private fun telegramChatId(target: String): String? =
+    target.removePrefix("telegram:").substringBeforeLast(':').takeIf { it.isNotBlank() }
+
+/**
+ * Recipients named by an email target key. Current keys are
+ * "email:<smtp user>:<recipient>:<password fingerprint>"; legacy keys are
+ * "email:<recipient>[,<recipient>...]".
+ */
+private fun emailTargetRecipients(target: String): List<String> {
+    val remainder = target.removePrefix("email:")
+    return if (':' in remainder) {
+        listOfNotNull(remainder.split(':').getOrNull(1)?.trim()?.lowercase()?.takeIf { it.isNotEmpty() })
+    } else {
+        remainder.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    }
+}
+
+/**
  * Private, app-internal evidence storage and durable delivery queue.
  *
  * Media comes from the owner-enabled capture flow or Android's system photo picker.
@@ -151,8 +281,12 @@ class EvidenceStore(context: Context) {
         cleanupStaleEvidenceWorkFiles(directory, System.currentTimeMillis(), STALE_EVIDENCE_WORK_FILE_AGE_MS)
 
         val current = readRecords()
-        if (current.size >= MAX_ITEMS) throw IOException("Evidence queue is full")
-        if (current.sumOf { it.sizeBytes } >= MAX_TOTAL_BYTES) throw IOException("Evidence storage limit reached")
+        // Fail fast when even an empty import cannot fit after evicting every
+        // delivered record; the exact eviction set is chosen once the real
+        // size is known, so undelivered evidence is never dropped for room.
+        if (selectDeliveredEvictions(current, incomingBytes = 0L) == null) {
+            throw capacityFailure(current)
+        }
 
         if (!directory.exists() && !directory.mkdirs()) {
             throw IOException("Unable to create private evidence directory")
@@ -172,9 +306,11 @@ class EvidenceStore(context: Context) {
                 }
             }
             if (copied == 0L) throw IOException("Selected evidence file is empty")
-            if (current.sumOf { it.sizeBytes } + copied > MAX_TOTAL_BYTES) {
-                throw IOException("Evidence storage limit reached")
-            }
+            // Make room by evicting the oldest already-delivered records.
+            // Null means the store is full of undelivered evidence, which is
+            // never evicted: keep the original failure instead.
+            val evictions = selectDeliveredEvictions(current, copied)
+                ?: throw capacityFailure(current)
             if (!temporary.renameTo(destination)) throw IOException("Unable to finalize encrypted evidence file")
             val record = EvidenceRecord(
                 id = id,
@@ -189,7 +325,21 @@ class EvidenceStore(context: Context) {
                 lastError = "",
                 location = "",
             )
-            saveRecords(current + record)
+            val evictedIds = evictions.map { it.id }.toSet()
+            saveRecords(current.filterNot { it.id in evictedIds } + record)
+            // The index no longer references the evicted records; remove their
+            // encrypted files and stored locations best-effort, like delete().
+            evictions.forEach { evicted ->
+                runCatching { secureStore.remove(locationKey(evicted.id)) }
+                val storedName = File(evicted.fileName).name
+                if (storedName == evicted.fileName) {
+                    File(directory, storedName).delete()
+                    if (storedName.endsWith(".enc")) {
+                        File(directory, storedName.removeSuffix(".enc")).delete()
+                    }
+                }
+            }
+            logCapacityChange(current, evictions, record)
             val location = runCatching {
                 LocationHelper.lastKnown(appContext)?.let(LocationHelper::describe).orEmpty()
             }.getOrDefault("").take(MAX_LOCATION_LENGTH)
@@ -338,7 +488,7 @@ class EvidenceStore(context: Context) {
     /** New SMTP credentials may fix a 535: let email targets retry instead of failing forever. */
     fun clearPermanentEmailFailures(): Boolean = synchronized(INDEX_LOCK) {
         val records = readRecords()
-        saveRecords(records.map { record ->
+        val updated = records.map { record ->
             val kept = record.permanentlyFailedTargets.filterNot { it.startsWith("email:") }.toSet()
             if (kept == record.permanentlyFailedTargets) record
             else record.copy(
@@ -349,9 +499,43 @@ class EvidenceStore(context: Context) {
                     record.state
                 },
             )
-        })
+        }
+        if (updated != records) saveRecords(updated)
         true
     }
+
+    /**
+     * Owner-requested recovery (LogScreen retry button): clears every
+     * permanent failure and returns those records to PENDING so the next
+     * delivery run retries all configured destinations. Returns how many
+     * records were cleared.
+     */
+    fun clearPermanentlyFailed(): Int = synchronized(INDEX_LOCK) {
+        val records = readRecords()
+        val updated = records.map(::clearPermanentFailures)
+        val cleared = records.zip(updated).count { (before, after) -> before != after }
+        if (cleared > 0) saveRecords(updated)
+        cleared
+    }
+
+    /**
+     * Credential-change recovery: clears permanent failures recorded against
+     * targets that are no longer configured (SMTP user/recipient/password or
+     * Telegram bot/chat changed) and renames equivalent delivered targets to
+     * the current key so nothing is re-sent. Callers must pass the full set
+     * of configured targets, even when a run will only attempt one channel,
+     * or the skipped channel's failures would look stale. Returns how many
+     * records changed.
+     */
+    fun clearStalePermanentlyFailedTargets(currentTargets: Set<String>): Int =
+        synchronized(INDEX_LOCK) {
+            if (currentTargets.isEmpty()) return@synchronized 0
+            val records = readRecords()
+            val updated = records.map { reconcileRecordTargets(it, currentTargets) }
+            val changed = records.zip(updated).count { (before, after) -> before != after }
+            if (changed > 0) saveRecords(updated)
+            changed
+        }
 
     fun markTargetDelivered(id: String, target: String): Boolean = synchronized(INDEX_LOCK) { update(id) {
         it.copy(
@@ -404,6 +588,52 @@ class EvidenceStore(context: Context) {
         }
         return true
             }
+    }
+
+    private fun capacityFailure(records: List<EvidenceRecord>): IOException =
+        if (records.count { it.state != EvidenceDeliveryState.DELIVERED } >= MAX_ITEMS) {
+            IOException("Evidence queue is full")
+        } else {
+            IOException("Evidence storage limit reached")
+        }
+
+    /**
+     * Warns once when usage crosses 80% of either cap, and whenever delivered
+     * records were evicted to make room, so the owner can see why old
+     * on-device copies disappeared. Best-effort: logging never blocks import.
+     */
+    private fun logCapacityChange(
+        before: List<EvidenceRecord>,
+        evictions: List<EvidenceRecord>,
+        added: EvidenceRecord,
+    ) {
+        val afterItems = before.size - evictions.size + 1
+        val afterBytes = before.sumOf { it.sizeBytes } -
+            evictions.sumOf { it.sizeBytes } + added.sizeBytes
+        val crossedWarning = (before.size < MAX_ITEMS * 4 / 5 && afterItems >= MAX_ITEMS * 4 / 5) ||
+            (before.sumOf { it.sizeBytes } < MAX_TOTAL_BYTES * 4 / 5 &&
+                afterBytes >= MAX_TOTAL_BYTES * 4 / 5)
+        if (evictions.isEmpty() && !crossedWarning) return
+        val usage = "الاستخدام الحالي: $afterItems من $MAX_ITEMS ملف، " +
+            "${afterBytes / (1024L * 1024L)} من ${MAX_TOTAL_BYTES / (1024L * 1024L)} ميجابايت."
+        EventLog(appContext).tryAdd(
+            LogEntry(
+                at = System.currentTimeMillis(),
+                title = if (evictions.isNotEmpty()) {
+                    "تم حذف أدلة قديمة مُسلّمة لتوفير مساحة"
+                } else {
+                    "مساحة تخزين الأدلة قربت تمتلئ"
+                },
+                detail = if (evictions.isNotEmpty()) {
+                    "اتحذف ${evictions.size} دليل قديم كان اتسلّم بالفعل علشان يفضي مكان لدليل جديد. " +
+                        "الأدلة اللي لسه ما اتسلّمتش ما اتمسحتش. $usage"
+                } else {
+                    "تخزين الأدلة على الجهاز وصل لأكتر من 80% من الحد الأقصى. " +
+                        "لما يمتلئ، أقدم الأدلة المُسلّمة هتتحذف تلقائيًا. $usage"
+                },
+                actor = "تخزين الأدلة",
+            )
+        )
     }
 
     private fun evidenceAad(id: String, eventId: String, mediaType: EvidenceMediaType): ByteArray =

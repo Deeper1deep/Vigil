@@ -29,10 +29,19 @@ object AlertDispatcher {
         val log = EventLog(appContext)
         val settings = VigilSettings(appContext)
         // Mute (/stop) and per-alert cooldown: the event is still logged on-device,
-        // it just does not ring the owner again.
+        // it just does not ring the owner again. Critical security alerts and live-location
+        // updates are exempt from the duplicate cooldown and the 12-per-10-minutes budget:
+        // a break-in must never be the alert the budget silently eats. They also do not
+        // consume budget, so they cannot starve ordinary alerts either.
         val muted = settings.mutedUntil > now
-        val cooling = AlertGate.coolingDown(appContext, title, detail, now)
-        if (muted || cooling) {
+        val critical = AlertGatePolicy.isCritical(title)
+        val decision = AlertGatePolicy.decide(
+            critical = critical,
+            muted = muted,
+            duplicateRecent = !critical && AlertGate.isDuplicate(appContext, title, detail, now),
+            windowFull = !critical && AlertGate.windowFull(appContext, now),
+        )
+        if (decision != AlertGatePolicy.Decision.SEND) {
             runCatching {
                 log.tryAdd(
                     LogEntry(
@@ -44,7 +53,7 @@ object AlertDispatcher {
             }
             return
         }
-        AlertGate.markSent(appContext, title, detail, now)
+        if (!critical) AlertGate.markSent(appContext, title, detail, now)
         // Persist before attempting network delivery. A process death must not lose an alert
         // merely because the asynchronous sender had not started yet.
         runCatching {
@@ -52,7 +61,30 @@ object AlertDispatcher {
         }
 
         val queued = runCatching {
-            PendingAlerts(appContext).add(title, detail)
+            val pending = PendingAlerts(appContext)
+            try {
+                pending.add(title, detail)
+            } catch (error: Exception) {
+                // A full queue must never silently drop a critical alert: evict the oldest
+                // non-critical pending alert to make room. If every queued alert is also
+                // critical there is nothing safe to evict and the failure is logged below.
+                val evictable = if (critical) {
+                    pending.list().firstOrNull { !AlertGatePolicy.isCritical(it.title) }
+                } else {
+                    null
+                }
+                if (evictable == null) throw error
+                pending.remove(evictable)
+                pending.add(title, detail)
+                log.tryAdd(
+                    LogEntry(
+                        System.currentTimeMillis(),
+                        "تنبيه قديم اتشال من القائمة",
+                        "قائمة التنبيهات كانت مليانة، فاتشال أقدم تنبيه غير حرج «${evictable.title}» عشان تنبيه أمني مهم يتحفظ.",
+                        actor,
+                    )
+                )
+            }
             true
         }.getOrElse {
             runCatching {
@@ -96,6 +128,8 @@ object AlertDispatcher {
         val now = System.currentTimeMillis()
         pending.list()
             .filter { it.nextAttemptAt <= now }
+            // Critical alerts flush first; stable sort keeps FIFO within each class.
+            .sortedByDescending { AlertGatePolicy.isCritical(it.title) }
             .take(MAX_FLUSH_BATCH)
             .forEach { item ->
             val delivered = runCatching {
@@ -267,16 +301,18 @@ private object AlertGate {
 
     private fun key(title: String, detail: String) = "$title|$detail".take(180)
 
-    fun coolingDown(context: Context, title: String, detail: String, now: Long): Boolean {
+    /** Same title+detail already sent inside the cooldown window. */
+    fun isDuplicate(context: Context, title: String, detail: String, now: Long): Boolean {
         val sent = runCatching {
             JSONObject(prefs(context).getString(KEY_SENT, "{}").orEmpty())
         }.getOrDefault(JSONObject())
         val last = sent.optLong(key(title, detail), 0L)
-        if (last > 0 && now - last < COOLDOWN_MS) return true
-
-        val times = recentTimes(context, now)
-        return times.size >= WINDOW_MAX
+        return last > 0 && now - last < COOLDOWN_MS
     }
+
+    /** The 12-per-10-minutes budget for ordinary alerts is exhausted. */
+    fun windowFull(context: Context, now: Long): Boolean =
+        recentTimes(context, now).size >= WINDOW_MAX
 
     fun markSent(context: Context, title: String, detail: String, now: Long) {
         val store = prefs(context)
@@ -300,5 +336,59 @@ private object AlertGate {
             if (at > 0 && now - at < WINDOW_MS) out += at
         }
         return out
+    }
+}
+
+/**
+ * Pure alert-gate rules, kept Android-free so they are unit-testable. Alerts are typed by
+ * their Arabic title at every call site, so criticality is classified from the title.
+ */
+internal object AlertGatePolicy {
+
+    enum class Decision { SEND, SUPPRESS_MUTED, SUPPRESS_DUPLICATE, SUPPRESS_BUDGET }
+
+    /** Exact critical titles: SIM change, admin disable, wipe, dead mode, live location. */
+    private val CRITICAL_TITLES = setOf(
+        "الشريحة اتغيرت",
+        "الحماية اتوقفت",
+        "محاولة مسح بكود غلط",
+        "مسح عن بعد",
+        "وضع ميت",
+        "موقع مباشر",
+        "جلسة الموقع اتوقفت",
+        "الموقع المباشر وقف",
+        "الموقع المباشر اتوقف",
+        "علامات روت على التليفون",
+        "الحماية ماشتغلتش في الخلفية",
+        "الإشعارات مقفولة",
+    )
+
+    /** Break-in titles embed the attempt count, so they are matched by fragment. */
+    private val CRITICAL_FRAGMENTS = listOf(
+        "محاولات فتح",
+        "محاولة فاشلة لفتح قفل",
+        "دخول بعد محاولات غلط",
+        "دخول ناجح بعد محاولة فاشلة",
+        "حد فتح التطبيق بعد محاولات غلط",
+    )
+
+    fun isCritical(title: String): Boolean =
+        title in CRITICAL_TITLES || CRITICAL_FRAGMENTS.any { it in title }
+
+    /**
+     * Critical alerts bypass duplicate suppression and the send budget; the owner's explicit
+     * mute still applies to everything and is logged, never silent.
+     */
+    fun decide(
+        critical: Boolean,
+        muted: Boolean,
+        duplicateRecent: Boolean,
+        windowFull: Boolean,
+    ): Decision = when {
+        muted -> Decision.SUPPRESS_MUTED
+        critical -> Decision.SEND
+        duplicateRecent -> Decision.SUPPRESS_DUPLICATE
+        windowFull -> Decision.SUPPRESS_BUDGET
+        else -> Decision.SEND
     }
 }

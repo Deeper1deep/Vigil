@@ -368,6 +368,9 @@ class VigilService : Service() {
             .setContentText("بيحمي التليفون في الخلفية")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(open)
+            // Foreground-service notice stays in the shade; nothing on the lock screen
+            // should say the phone is being guarded.
+            .setVisibility(Notification.VISIBILITY_SECRET)
             .setOngoing(true)
             .build()
     }
@@ -417,7 +420,21 @@ class VigilService : Service() {
                     context.startService(intent)
                 }
                 true
-            }.getOrDefault(false)
+            }.getOrElse { error ->
+                // A refused start must leave a trace: silently swallowing it made
+                // "protection is on" indistinguishable from a dead service.
+                runCatching {
+                    EventLog(context).tryAdd(
+                        LogEntry(
+                            System.currentTimeMillis(),
+                            "تعذر بدء خدمة Vigil",
+                            "النظام رفض تشغيل الخدمة: ${error.message ?: error.javaClass.simpleName}",
+                            "التليفون",
+                        )
+                    )
+                }
+                false
+            }
         }
     }
 }

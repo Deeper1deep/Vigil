@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.BreakInDetector
+import com.deeper.vigil.security.LockoutPolicy
 import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.ui.theme.VigilColors
 import java.text.SimpleDateFormat
@@ -178,16 +179,15 @@ fun LockScreen(
                                                     settings.lockAttempts = next
                                                     attempts = next
                                                     entered = ""
-                                                    if (next >= MAX_ATTEMPTS) {
+                                                    val until = LockoutPolicy.lockoutUntil(next, System.currentTimeMillis())
+                                                    if (until != null) {
                                                         // Each round of five wrong tries waits longer than the last.
-                                                        val waitMinutes = minOf(60L, 1L shl (next - MAX_ATTEMPTS).coerceIn(0, 6))
-                                                        val until = System.currentTimeMillis() + waitMinutes * 60_000L
                                                         settings.lockoutUntil = until
                                                         lockedUntil = until
                                                         message = ""
                                                         onHardLock(next)
                                                     } else {
-                                                        message = "محاولة $next من $MAX_ATTEMPTS"
+                                                        message = "محاولة $next من ${LockoutPolicy.MAX_ATTEMPTS}"
                                                     }
                                                 }
                                             }
@@ -209,7 +209,7 @@ fun LockScreen(
             when {
                 codeHash.isEmpty() -> "الكود مش متظبط — ظبطه من الإعدادات"
                 System.currentTimeMillis() < lockedUntil -> message
-                else -> message.ifEmpty { "بعد $MAX_ATTEMPTS محاولات هيتوقف إدخال الكود مؤقتًا" }
+                else -> message.ifEmpty { "بعد ${LockoutPolicy.MAX_ATTEMPTS} محاولات هيتوقف إدخال الكود مؤقتًا" }
             },
             color = VigilColors.Bad,
             style = MaterialTheme.typography.bodySmall,
@@ -223,8 +223,6 @@ fun LockScreen(
         )
     }
 }
-
-private const val MAX_ATTEMPTS = 5
 
 fun formatTime(at: Long): String =
     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(at))
