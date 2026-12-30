@@ -598,14 +598,14 @@ private fun AddContactDialog(onDismiss: () -> Unit, onAdd: (String, String) -> U
         text = {
             Column {
                 Text(
-                    "الشخص الموثوق بيستقبل التنبيهات بس: تليجرام أو إيميل أو رقم تليفون لتنبيهات SMS الحرجة. الأوامر بتتقبل منك انت بس.",
+                    "الشخص الموثوق بيستقبل التنبيهات بس: تليجرام أو إيميل أو رقم تليفون بكود الدولة (+20...) لتنبيهات SMS الحرجة. الأوامر بتتقبل منك انت بس.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = value,
                     onValueChange = { value = it },
-                    label = { Text("Telegram ID أو إيميل أو رقم تليفون") },
+                    label = { Text("Telegram ID أو إيميل أو رقم +كود الدولة") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )

@@ -65,7 +65,10 @@ class TrustedContacts(context: Context) {
         val phone = com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(trimmed)
         val channel = when {
             trimmed.contains('@') && !trimmed.startsWith("@") -> ContactChannel.EMAIL
-            phone.isNotEmpty() && trimmed.all { it.isDigit() || it in "+ -()" } -> ContactChannel.PHONE
+            // Phone contacts must carry a country code (+...): a bare digit string is a
+            // Telegram id, which looks exactly like a phone number otherwise.
+            phone.isNotEmpty() && trimmed.startsWith("+") &&
+                trimmed.all { it.isDigit() || it in "+ -()" } -> ContactChannel.PHONE
             else -> ContactChannel.TELEGRAM
         }
         val value = when (channel) {
