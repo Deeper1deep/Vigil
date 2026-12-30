@@ -65,7 +65,12 @@ class MainActivity : ComponentActivity() {
         // The whole window, every screen: settings show the bot token, the SMS secret and
         // contacts, and the lock screen shows the owner's number. None of it belongs in a
         // screenshot, a screen recording, or the Recents thumbnail.
-        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        // Preview is a UI trial with no data and no permissions: no FLAG_SECURE, so the
+        // owner can screenshot it, and no lock code or onboarding in the way.
+        val isPreview = BuildConfig.APPLICATION_ID.endsWith(".preview")
+        if (!isPreview) {
+            window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        }
         // Every start reconciles the icon with the saved choice, so an update or a crash can never
         // leave the phone with no icon and no way back in.
         com.deeper.vigil.security.LauncherControl.apply(this)
@@ -80,7 +85,9 @@ class MainActivity : ComponentActivity() {
                     // The dial code only finds the app. Getting in still needs the owner's code,
                     // otherwise anyone holding the phone could change the PIN, the bot token and
                     // the trusted contacts.
-                    if (!settings.secureStorageAvailable) {
+                    if (isPreview) {
+                        VigilApp()
+                    } else if (!settings.secureStorageAvailable) {
                         SecureStorageUnavailableScreen()
                     } else if (!hasLockCode) {
                         // No code means anyone holding the phone owns the settings. Force one
@@ -221,7 +228,7 @@ object AppSession {
 private fun VigilApp() {
     val context = LocalContext.current
     var snapshot by remember { mutableStateOf(PermissionSnapshot.read(context)) }
-    var showOnboarding by rememberSaveable { mutableStateOf(!snapshot.complete) }
+    var showOnboarding by rememberSaveable { mutableStateOf(!snapshot.complete && !BuildConfig.APPLICATION_ID.endsWith(".preview")) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
