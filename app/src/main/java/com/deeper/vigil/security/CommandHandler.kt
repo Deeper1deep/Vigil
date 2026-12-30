@@ -10,6 +10,8 @@ import android.content.IntentFilter
 import com.deeper.vigil.LockActivity
 import com.deeper.vigil.capture.CapturePolicy
 import com.deeper.vigil.capture.CaptureService
+import com.deeper.vigil.data.ContactChannel
+import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.location.LiveLocation
 import com.deeper.vigil.location.LocationHelper
@@ -23,7 +25,19 @@ import com.deeper.vigil.security.SecretHash
 /** Runs one command and returns what to send back. Every command is logged with who sent it. */
 object CommandHandler {
 
-    fun handle(context: Context, rawCommand: String, actor: String): String {
+    /**
+     * [isOwner] is the one identity distinction the handler itself needs: controllers
+     * added with /add run normal commands, but wipe and /add are owner-only, and both
+     * are private-chat-only ([isPrivateChat]) so they can never fire from a group.
+     * Callers authenticate the sender first; defaults are the restrictive ones.
+     */
+    fun handle(
+        context: Context,
+        rawCommand: String,
+        actor: String,
+        isOwner: Boolean = false,
+        isPrivateChat: Boolean = true,
+    ): String {
         val settings = VigilSettings(context)
         val parsed = CommandParser.parse(rawCommand) ?: return "أمر فاضي."
         val parts = parsed.parts
@@ -152,7 +166,15 @@ object CommandHandler {
                 "رجعت طبيعي ✅"
             }
 
+            "add" -> addCommand(context, parts, actor, isOwner, isPrivateChat)
+
             "wipe" -> {
+                if (!isOwner || !isPrivateChat) {
+                    // Hidden like /add: a controller (or anyone in a group) learns
+                    // nothing, and the owner hears about the attempt.
+                    log(context, "محاولة مسح من غير المالك", "اترفضت محاولة مسح من $actor", actor)
+                    return "أمر مش معروف: /wipe\nابعت /help عشان تشوف الأوامر."
+                }
                 val now = System.currentTimeMillis()
                 if (WipeLockoutPolicy.isLocked(settings.wipeLockedUntil, now)) {
                     "المسح مقفول مؤقتًا بعد محاولات كتير. جرّب بعد ${(settings.wipeLockedUntil - now) / 60_000L + 1} دقيقة."
@@ -261,6 +283,53 @@ object CommandHandler {
                 log(context, "أمر مش معروف", "أمر غير معروف: /$command", actor)
                 "أمر مش معروف: /$command\nابعت /help عشان تشوف الأوامر."
             }
+        }
+    }
+
+    /**
+     * /add <telegramId|-groupId|+phone> [label...] — hidden, owner-only, private-only.
+     * Promotes someone from alerts-only to controller: they can then run normal bot
+     * commands (or SMS commands from that number, still secret-gated). A negative id
+     * adds a group as a venue + alert target; inside it only the owner/controllers
+     * can command. Not in the Telegram menu, not in /اوامر, never a button — same
+     * treatment as wipe. Removal is from the app's Control screen.
+     */
+    private fun addCommand(
+        context: Context,
+        parts: List<String>,
+        actor: String,
+        isOwner: Boolean,
+        isPrivateChat: Boolean,
+    ): String {
+        if (!isOwner || !isPrivateChat) {
+            log(context, "محاولة إضافة متحكم من غير المالك", "اترفضت محاولة /add من $actor", actor)
+            return "أمر مش معروف: /add\nابعت /help عشان تشوف الأوامر."
+        }
+        val usage = "الاستخدام: /add <تليجرام ID أو رقم +كود الدولة أو ID جروب> [الاسم]\n" +
+            "مثال: /add 123456789 أخويا\n" +
+            "أو: /add +201001234567 أخويا\n" +
+            "أو لجروب: /add -100123456789 جروب العيلة"
+        val target = parts.getOrNull(1)?.trim().orEmpty()
+        if (target.isEmpty() || target.contains('@')) return usage
+        val label = parts.drop(2).joinToString(" ").trim()
+        val contact = runCatching {
+            TrustedContacts(context).add(target, label, canControl = true)
+        }.getOrNull() ?: return "ماعرفتش أضيف «$target».\n$usage"
+        val who = if (contact.label == contact.value) contact.value
+            else "${contact.label} (${contact.value})"
+        log(context, "اتضاف متحكم جديد", "$who بقى يقدر يتحكم، بأمر من $actor", actor)
+        return when {
+            contact.channel == ContactChannel.TELEGRAM && contact.value.startsWith("-") ->
+                "تمام ✅ الجروب $who اتضاف.\n" +
+                    "التنبيهات هتوصله، والأوامر جواه هتشتغل منك ومن المتحكمين بس، مش من كل اللي في الجروب.\n" +
+                    "للحذف: افتح التطبيق ← التحكم ← الأشخاص الموثوقين."
+            contact.channel == ContactChannel.PHONE ->
+                "تمام ✅ $who اتضاف وبقى يقدر يتحكم برسائل SMS (بنفس السر) ويستقبل التنبيهات.\n" +
+                    "للحذف: افتح التطبيق ← التحكم ← الأشخاص الموثوقين."
+            else ->
+                "تمام ✅ $who اتضاف وبقى يقدر يتحكم في البوت ويستقبل التنبيهات.\n" +
+                    "المسح و/add لسه منك انت بس.\n" +
+                    "للحذف: افتح التطبيق ← التحكم ← الأشخاص الموثوقين."
         }
     }
 

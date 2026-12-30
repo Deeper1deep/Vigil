@@ -11,12 +11,21 @@ data class TrustedContact(
     val value: String,
     val label: String,
     val channel: ContactChannel,
+    /**
+     * True only for contacts the owner promoted with the hidden /add command: they may
+     * send bot commands (Telegram) or SMS commands (phone, still secret-gated), not just
+     * receive alerts. For a group chat id (negative) it means commands are accepted
+     * inside that group — still only from the owner or a canControl person, never from
+     * the whole group. Wipe and /add stay owner-only regardless.
+     */
+    val canControl: Boolean = false,
 )
 
 /**
  * The people who get the alerts, and the subset of them who can command the bot.
  *
- * - A Telegram contact gets the alerts and can send commands.
+ * - A Telegram contact gets the alerts; only one with [TrustedContact.canControl]
+ *   (added by the owner with the hidden /add command) can also send commands.
  * - An email contact gets the alerts only.
  * - Removing someone takes every permission away at once, because the command check
  *   and the alert list both read this one list.
@@ -39,11 +48,11 @@ class TrustedContacts(context: Context) {
     var ownerTelegramId: String
         get() = synchronized(LOCK) {
             val stored = migratedValue(KEY_OWNER)
-            stored.takeIf { it.isBlank() || TELEGRAM_TARGET_PATTERN.matches(it) }.orEmpty()
+            stored.takeIf { it.isBlank() || OWNER_ID_PATTERN.matches(it) }.orEmpty()
         }
         set(value) {
             val clean = value.trim()
-            val normalized = if (clean.isBlank() || TELEGRAM_TARGET_PATTERN.matches(clean)) clean else ""
+            val normalized = if (clean.isBlank() || OWNER_ID_PATTERN.matches(clean)) clean else ""
             synchronized(LOCK) {
                 if (!writeValue(KEY_OWNER, normalized)) {
                     throw IllegalStateException("Unable to persist owner Telegram ID")
@@ -56,7 +65,7 @@ class TrustedContacts(context: Context) {
     }
 
     /** Adds a contact from a Telegram id or an email address. Returns null when it can't be used. */
-    fun add(raw: String, label: String): TrustedContact? = synchronized(LOCK) {
+    fun add(raw: String, label: String, canControl: Boolean = false): TrustedContact? = synchronized(LOCK) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return@synchronized null
 
@@ -80,8 +89,10 @@ class TrustedContacts(context: Context) {
         if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) return@synchronized null
         if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) return@synchronized null
         if (channel == ContactChannel.TELEGRAM && value == ownerTelegramId) return@synchronized null
+        // Control needs a command channel: email can never command anything.
+        if (canControl && channel == ContactChannel.EMAIL) return@synchronized null
 
-        val contact = TrustedContact(value, label.trim().ifEmpty { value }, channel)
+        val contact = TrustedContact(value, label.trim().ifEmpty { value }, channel, canControl)
         save(list().filterNot { it.value == value } + contact)
         return contact
     }
@@ -99,15 +110,42 @@ class TrustedContacts(context: Context) {
     }
 
     /**
-     * Commands are owner-only. Trusted contacts receive alerts; they must never be able to
-     * track location, disarm the lock, or attempt a wipe if their account is compromised.
+     * Who may send bot commands: the owner, plus Telegram contacts the owner promoted
+     * with /add (canControl). A group contact (negative id) never matches a sender id,
+     * so being in an added group grants nobody anything by itself.
      */
     fun canCommand(senderId: String): Boolean {
+        val clean = senderId.trim().removePrefix("@")
+        if (clean.isEmpty()) return false
+        if (clean == ownerTelegramId) return true
+        return list().any {
+            it.channel == ContactChannel.TELEGRAM && it.canControl && it.value == clean
+        }
+    }
+
+    /** The owner alone. Wipe, /add and other sensitive paths check this, not canCommand. */
+    fun isOwner(senderId: String): Boolean {
         val clean = senderId.trim().removePrefix("@")
         return clean.isNotEmpty() && clean == ownerTelegramId
     }
 
-    fun isOwner(senderId: String): Boolean = canCommand(senderId)
+    /** Telegram ids of promoted controllers (people, not groups). */
+    fun controllerTelegramIds(): Set<String> = list()
+        .filter { it.channel == ContactChannel.TELEGRAM && it.canControl && !it.value.startsWith("-") }
+        .map { it.value }
+        .toSet()
+
+    /** Group chat ids (negative) where owner/controller commands are accepted. */
+    fun trustedGroupIds(): Set<String> = list()
+        .filter { it.channel == ContactChannel.TELEGRAM && it.canControl && it.value.startsWith("-") }
+        .map { it.value }
+        .toSet()
+
+    /** Digits of phone contacts promoted with /add; SMS commands still need the secret. */
+    fun controllerPhoneDigits(): List<String> = list()
+        .filter { it.channel == ContactChannel.PHONE && it.canControl }
+        .map { it.value.filter { ch -> ch.isDigit() } }
+        .filter { it.isNotEmpty() }
 
     /** Everyone who gets the alerts: the owner plus every contact, each on its own channel. */
     fun alertRecipients(): List<TrustedContact> = list()
@@ -138,6 +176,7 @@ class TrustedContacts(context: Context) {
                     .put("value", it.value)
                     .put("label", it.label)
                     .put("channel", it.channel.name)
+                    .put("control", it.canControl)
             )
         }
         check(writeValue(KEY_LIST, array.toString())) {
@@ -254,7 +293,7 @@ class TrustedContacts(context: Context) {
                 ) {
                     throw IllegalStateException("Trusted contact entry $i has an invalid phone")
                 }
-                add(TrustedContact(value, label.ifEmpty { value }, channel))
+                add(TrustedContact(value, label.ifEmpty { value }, channel, item.optBoolean("control", false)))
             }
         }
     }
@@ -274,7 +313,9 @@ class TrustedContacts(context: Context) {
         var lastMigrationWarnAt: Long = 0L
 
         val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
-        // Telegram Bot API accepts private-user chat IDs, not private-user @usernames, as chat_id.
-        val TELEGRAM_TARGET_PATTERN = Regex("^[0-9]{1,20}$")
+        // Telegram Bot API accepts chat IDs, not @usernames, as chat_id. Negative ids are
+        // group/supergroup chats; the owner's own id is always positive.
+        val TELEGRAM_TARGET_PATTERN = Regex("^-?[0-9]{1,20}$")
+        val OWNER_ID_PATTERN = Regex("^[0-9]{1,20}$")
     }
 }

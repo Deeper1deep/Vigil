@@ -227,7 +227,7 @@ fun ControlScreen() {
         CommandGroup("الحالة والطوارئ", "/status", "/diag", "/dead", "/normal", "/wipe")
         Section("الأشخاص الموثوقين", "${contacts.size}") {
                 Text(
-                    "الأشخاص الموثوقين بيستقبلوا التنبيهات بس: تليجرام أو إيميل، ورقم التليفون بيستقبل تنبيهات SMS الحرجة لو النت مقطوع. الأوامر منك انت بس.",
+                    "الأشخاص الموثوقين بيستقبلوا التنبيهات بس: تليجرام أو إيميل، ورقم التليفون بيستقبل تنبيهات SMS الحرجة لو النت مقطوع. اللي عليه علامة «يتحكم» يقدر يبعت أوامر كمان.",
                     color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -424,8 +424,17 @@ private fun ContactRow(contact: TrustedContact, onRemove: () -> Unit) {
             Text(contact.label, color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
             Text(contact.value, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
         }
+        if (contact.canControl) {
+            StatusChip("يتحكم", VigilColors.Primary)
+            Spacer(Modifier.width(6.dp))
+        }
         StatusChip(
-            when (contact.channel) { ContactChannel.EMAIL -> "إيميل"; ContactChannel.PHONE -> "SMS"; ContactChannel.TELEGRAM -> "تيليجرام" },
+            when {
+                contact.channel == ContactChannel.EMAIL -> "إيميل"
+                contact.channel == ContactChannel.PHONE -> "SMS"
+                contact.value.startsWith("-") -> "جروب"
+                else -> "تيليجرام"
+            },
             if (contact.channel == ContactChannel.EMAIL) VigilColors.TextSecondary else VigilColors.Ok,
         )
         Spacer(Modifier.width(8.dp))

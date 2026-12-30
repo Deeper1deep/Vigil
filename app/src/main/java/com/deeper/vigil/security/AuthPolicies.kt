@@ -11,15 +11,29 @@ object TelegramAuthPolicy {
 
     enum class Decision { ALLOW, REJECT_GROUP_CHAT, REJECT_NO_OWNER, REJECT_NON_OWNER }
 
-    fun decide(ownerTelegramId: String, senderId: String, isPrivateChat: Boolean): Decision {
-        if (!isPrivateChat) return Decision.REJECT_GROUP_CHAT
+    /**
+     * [controllerIds] are people the owner promoted with /add; they may command like
+     * the owner except for owner-only commands (wipe, /add), which the handler gates.
+     * A group chat is only a venue: it must be an added group ([trustedGroupIds]) AND
+     * the sender must still be the owner or a controller — group membership alone
+     * grants nothing.
+     */
+    fun decide(
+        ownerTelegramId: String,
+        senderId: String,
+        isPrivateChat: Boolean,
+        controllerIds: Set<String> = emptySet(),
+        chatId: String = "",
+        trustedGroupIds: Set<String> = emptySet(),
+    ): Decision {
         if (ownerTelegramId.isBlank()) return Decision.REJECT_NO_OWNER
-        val clean = senderId.trim().removePrefix("@")
-        return if (clean.isNotEmpty() && clean == ownerTelegramId.trim().removePrefix("@")) {
-            Decision.ALLOW
-        } else {
-            Decision.REJECT_NON_OWNER
+        if (!isPrivateChat && chatId.trim() !in trustedGroupIds) {
+            return Decision.REJECT_GROUP_CHAT
         }
+        val clean = senderId.trim().removePrefix("@")
+        val allowed = clean.isNotEmpty() &&
+            (clean == ownerTelegramId.trim().removePrefix("@") || clean in controllerIds)
+        return if (allowed) Decision.ALLOW else Decision.REJECT_NON_OWNER
     }
 }
 
@@ -40,8 +54,12 @@ object SmsCommandPolicy {
         command: String,
         fingerprint: String,
         seenFingerprints: Set<String>,
+        controllerDigits: List<String> = emptyList(),
     ): Decision = when {
-        ownerDigits.isEmpty() || !sameNumber(senderDigits, ownerDigits) ->
+        // Owner's number, or a phone the owner promoted with /add. The secret below
+        // is still required from everyone; a known number alone is not authentication.
+        !sameNumber(senderDigits, ownerDigits) &&
+            controllerDigits.none { sameNumber(senderDigits, it) } ->
             Decision.REJECT_UNKNOWN_NUMBER
         ageMs < 0L || ageMs > FRESHNESS_MS -> Decision.REJECT_STALE
         !SmsSecretPolicy.matches(candidateSecret, storedSecret) -> Decision.REJECT_WRONG_SECRET
