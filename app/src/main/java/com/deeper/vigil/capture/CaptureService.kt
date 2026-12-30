@@ -63,14 +63,14 @@ class CaptureService : Service() {
     @Volatile private var captureTask: Future<*>? = null
 
     /** One capture sequence waiting its turn; owner requests queue behind the active one. */
-    private data class CaptureRequest(
+    private data class QueuedCapture(
         val force: Boolean,
         val onlySteps: List<CapturePolicy.Step>?,
         val retryAttempt: Int,
         val source: String,
     )
 
-    private val requestQueue = java.util.ArrayDeque<CaptureRequest>()
+    private val requestQueue = java.util.ArrayDeque<QueuedCapture>()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -236,7 +236,7 @@ class CaptureService : Service() {
                 log("طلب تصوير اترفض", "طابور التصوير مليان ($MAX_QUEUED_REQUESTS طلبات مستنية)")
                 return
             }
-            requestQueue.addLast(CaptureRequest(force, onlySteps, retryAttempt, source))
+            requestQueue.addLast(QueuedCapture(force, onlySteps, retryAttempt, source))
             if (running) return
             running = true
             captureActive = true

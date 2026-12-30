@@ -293,22 +293,22 @@ object CommandHandler {
         }
         val enabledNote = if (wasEnabled) "" else "\nتصوير الأدلة كان مقفول، ففعّلته."
         val reply = (when (result.status) {
-            CaptureService.RequestStatus.STARTED ->
+            CaptureService.Companion.RequestStatus.STARTED ->
                 "بدأ التسجيل: ${result.steps.joinToString("، ") { stepLabel(it) }}.\n" +
                     "الأدلة هتوصلك هنا أول ما تتسجل."
-            CaptureService.RequestStatus.QUEUED_BEHIND_ACTIVE ->
+            CaptureService.Companion.RequestStatus.QUEUED_BEHIND_ACTIVE ->
                 "فيه تسجيل شغال دلوقتي، وطلبك اتحط في الطابور بعده على طول: " +
                     result.steps.joinToString("، ") { stepLabel(it) } +
                     ".\nالأدلة هتوصلك هنا أول ما تتسجل."
-            CaptureService.RequestStatus.QUEUED_TAP_TO_CAPTURE ->
+            CaptureService.Companion.RequestStatus.QUEUED_TAP_TO_CAPTURE ->
                 "التصوير مش مجهّز في الخلفية دلوقتي (Android بيمنع بدء الكاميرا من أمر " +
                     "في الخلفية)، فحطيت الطلب في الانتظار: " +
                     result.steps.joinToString("، ") { stepLabel(it) } +
                     ".\nهيظهر إشعار على التليفون، لمسة واحدة عليه تبدأ التسجيل. " +
                     "ولو فتحت التطبيق مرة هيتجهّز والأوامر الجاية هتشتغل على طول."
-            CaptureService.RequestStatus.NO_PERMISSION ->
+            CaptureService.Companion.RequestStatus.NO_PERMISSION ->
                 "ماعرفتش أسجل: صلاحية الكاميرا والمايك مش ممنوحة للتطبيق."
-            CaptureService.RequestStatus.FEATURE_DISABLED ->
+            CaptureService.Companion.RequestStatus.FEATURE_DISABLED ->
                 "تصوير الأدلة مقفول من الإعدادات، فالطلب ما اتنفذش."
         }) + droppedNote + enabledNote
         log(context, "طلب تصوير عن بعد", "/$command من $actor — ${result.status}", actor)
@@ -356,15 +356,15 @@ object CommandHandler {
                 (if (settings.ownerPhone.isNotEmpty()) " ورقمك ظاهر تحتها." else ".")
         }
         val photoNote = when (photo.status) {
-            CaptureService.RequestStatus.STARTED -> "الصورة الأمامية بتتاخد دلوقتي وهتوصلك هنا."
-            CaptureService.RequestStatus.QUEUED_BEHIND_ACTIVE ->
+            CaptureService.Companion.RequestStatus.STARTED -> "الصورة الأمامية بتتاخد دلوقتي وهتوصلك هنا."
+            CaptureService.Companion.RequestStatus.QUEUED_BEHIND_ACTIVE ->
                 "الصورة الأمامية في الطابور بعد التسجيل اللي شغال، وهتوصلك هنا."
-            CaptureService.RequestStatus.QUEUED_TAP_TO_CAPTURE ->
+            CaptureService.Companion.RequestStatus.QUEUED_TAP_TO_CAPTURE ->
                 "الصورة الأمامية معلقة: التصوير مش مجهّز في الخلفية، وهيظهر إشعار على " +
                     "التليفون لمسة واحدة عليه تبدأ التسجيل."
-            CaptureService.RequestStatus.NO_PERMISSION ->
+            CaptureService.Companion.RequestStatus.NO_PERMISSION ->
                 "الصورة ماتاخدتش: صلاحية الكاميرا مش ممنوحة."
-            CaptureService.RequestStatus.FEATURE_DISABLED ->
+            CaptureService.Companion.RequestStatus.FEATURE_DISABLED ->
                 "الصورة ماتاخدتش: تصوير الأدلة مقفول."
         }
         log(
