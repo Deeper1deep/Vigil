@@ -1,10 +1,11 @@
 package com.deeper.vigil.data
 
 import android.content.Context
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class ContactChannel { TELEGRAM, EMAIL }
+enum class ContactChannel { TELEGRAM, EMAIL, PHONE }
 
 data class TrustedContact(
     val value: String,
@@ -19,65 +20,39 @@ data class TrustedContact(
  * - An email contact gets the alerts only.
  * - Removing someone takes every permission away at once, because the command check
  *   and the alert list both read this one list.
+ *
+ * Names, Telegram ids and emails are personal data, so the list and the owner Telegram id
+ * live in [SecureStore] (EncryptedSharedPreferences). They used to be plaintext in
+ * `vigil_trusted`; a plaintext copy found on read/write is migrated — copied encrypted, then
+ * deleted — but only after it passes the same validation as a normal read. Corrupted
+ * plaintext is left exactly where it is and reads keep failing closed, so a migration can
+ * never launder bad data into encrypted storage or destroy the evidence of it. If encrypted
+ * storage is unavailable, plaintext is kept and used (and logged) instead of bricking alert
+ * delivery or owner command checks in background receivers; the next successful access
+ * completes the migration.
  */
 class TrustedContacts(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("vigil_trusted", Context.MODE_PRIVATE)
+    private val secure = SecureStore.shared(context)
 
     var ownerTelegramId: String
-        get() = prefs.getString(KEY_OWNER, "").orEmpty().takeIf { it.isBlank() || TELEGRAM_TARGET_PATTERN.matches(it) }.orEmpty()
+        get() = synchronized(LOCK) {
+            val stored = migratedValue(KEY_OWNER)
+            stored.takeIf { it.isBlank() || TELEGRAM_TARGET_PATTERN.matches(it) }.orEmpty()
+        }
         set(value) {
             val clean = value.trim()
             val normalized = if (clean.isBlank() || TELEGRAM_TARGET_PATTERN.matches(clean)) clean else ""
-            val saved = synchronized(LOCK) {
-                prefs.edit().putString(KEY_OWNER, normalized).commit()
-            }
-            if (!saved) {
-                throw IllegalStateException("Unable to persist owner Telegram ID")
+            synchronized(LOCK) {
+                if (!writeValue(KEY_OWNER, normalized)) {
+                    throw IllegalStateException("Unable to persist owner Telegram ID")
+                }
             }
         }
 
     fun list(): List<TrustedContact> = synchronized(LOCK) {
-        val raw = prefs.getString(KEY_LIST, "[]") ?: "[]"
-        if (raw.length > MAX_SERIALIZED_CHARS) {
-            throw IllegalStateException("Trusted contacts storage exceeds the supported size")
-        }
-        val array = try {
-            JSONArray(raw)
-        } catch (error: Exception) {
-            throw IllegalStateException("Trusted contacts storage is corrupted", error)
-        }
-        if (array.length() > MAX_CONTACTS) {
-            throw IllegalStateException("Trusted contacts storage contains too many entries")
-        }
-
-        buildList {
-            for (i in 0 until array.length()) {
-                val item = array.optJSONObject(i)
-                    ?: throw IllegalStateException("Trusted contact entry $i is invalid")
-                val value = item.optString("value").trim()
-                val label = item.optString("label").trim()
-                val channelName = item.optString("channel")
-                if (value.isEmpty() || value.length > MAX_CONTACT_VALUE_LENGTH) {
-                    throw IllegalStateException("Trusted contact entry $i has an invalid value")
-                }
-                if (label.length > MAX_LABEL_LENGTH) {
-                    throw IllegalStateException("Trusted contact entry $i has an invalid label")
-                }
-                val channel = try {
-                    ContactChannel.valueOf(channelName)
-                } catch (error: Exception) {
-                    throw IllegalStateException("Trusted contact entry $i has an invalid channel", error)
-                }
-                if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) {
-                    throw IllegalStateException("Trusted contact entry $i has an invalid email")
-                }
-                if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) {
-                    throw IllegalStateException("Trusted contact entry $i has an invalid Telegram target")
-                }
-                add(TrustedContact(value, label.ifEmpty { value }, channel))
-            }
-        }
+        parseContacts(rawList())
     }
 
     /** Adds a contact from a Telegram id or an email address. Returns null when it can't be used. */
@@ -85,15 +60,21 @@ class TrustedContacts(context: Context) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return@synchronized null
 
-        val channel = if (trimmed.contains('@') && !trimmed.startsWith("@")) {
-            ContactChannel.EMAIL
-        } else {
-            ContactChannel.TELEGRAM
+        // A bare phone number is an SMS-alert contact (alerts only, never commands);
+        // anything with @ is email, the rest is a Telegram id.
+        val phone = com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(trimmed)
+        val channel = when {
+            trimmed.contains('@') && !trimmed.startsWith("@") -> ContactChannel.EMAIL
+            // Phone contacts must carry a country code (+...): a bare digit string is a
+            // Telegram id, which looks exactly like a phone number otherwise.
+            phone.isNotEmpty() && trimmed.startsWith("+") &&
+                trimmed.all { it.isDigit() || it in "+ -()" } -> ContactChannel.PHONE
+            else -> ContactChannel.TELEGRAM
         }
-        val value = if (channel == ContactChannel.EMAIL) {
-            trimmed.lowercase()
-        } else {
-            trimmed
+        val value = when (channel) {
+            ContactChannel.EMAIL -> trimmed.lowercase()
+            ContactChannel.PHONE -> phone
+            ContactChannel.TELEGRAM -> trimmed
         }
         if (value.length > MAX_CONTACT_VALUE_LENGTH || label.trim().length > MAX_LABEL_LENGTH) return@synchronized null
         if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) return@synchronized null
@@ -135,6 +116,9 @@ class TrustedContacts(context: Context) {
 
     fun telegramIds(): List<String> = list().filter { it.channel == ContactChannel.TELEGRAM }.map { it.value }
 
+    /** Phone numbers that may receive critical SMS alerts when the internet is down. */
+    fun phones(): List<String> = list().filter { it.channel == ContactChannel.PHONE }.map { it.value }
+
     private fun save(items: List<TrustedContact>) {
         require(items.size <= MAX_CONTACTS) { "Too many trusted contacts" }
         require(items.all {
@@ -142,7 +126,9 @@ class TrustedContacts(context: Context) {
                 it.value.length <= MAX_CONTACT_VALUE_LENGTH &&
                 it.label.length <= MAX_LABEL_LENGTH &&
                 (it.channel != ContactChannel.EMAIL || EMAIL_PATTERN.matches(it.value)) &&
-                (it.channel != ContactChannel.TELEGRAM || TELEGRAM_TARGET_PATTERN.matches(it.value))
+                (it.channel != ContactChannel.TELEGRAM || TELEGRAM_TARGET_PATTERN.matches(it.value)) &&
+                (it.channel != ContactChannel.PHONE ||
+                    com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(it.value).isNotEmpty())
         }) { "Invalid trusted contact" }
 
         val array = JSONArray()
@@ -154,12 +140,127 @@ class TrustedContacts(context: Context) {
                     .put("channel", it.channel.name)
             )
         }
-        check(prefs.edit().putString(KEY_LIST, array.toString()).commit()) {
+        check(writeValue(KEY_LIST, array.toString())) {
             "Could not persist trusted contacts"
         }
     }
 
+    /**
+     * The serialized list from wherever it currently lives. Plaintext is validated before it
+     * is migrated: [parseContacts] throws on corruption and the plaintext is left untouched,
+     * so reads/adds/removes keep failing closed exactly as they did before encryption.
+     * Caller must hold [LOCK].
+     */
+    private fun rawList(): String {
+        val plain = plaintextValue(KEY_LIST)
+        if (plain != null) {
+            parseContacts(plain)
+            migratePlaintext(KEY_LIST, plain)
+            return plain
+        }
+        return secure.getOrNull(KEY_LIST) ?: "[]"
+    }
+
+    /** Caller must hold [LOCK]. Plaintext, when present, is the newest copy; see class doc. */
+    private fun migratedValue(key: String): String {
+        val plain = plaintextValue(key)
+        if (plain != null) {
+            migratePlaintext(key, plain)
+            return plain
+        }
+        return secure.getOrNull(key).orEmpty()
+    }
+
+    private fun plaintextValue(key: String): String? = try {
+        if (prefs.contains(key)) prefs.getString(key, null) else null
+    } catch (error: Exception) {
+        throw IllegalStateException("Trusted contacts storage is corrupted", error)
+    }
+
+    /** Copies [plain] to encrypted storage, then deletes the plaintext copy. Best effort. */
+    private fun migratePlaintext(key: String, plain: String) {
+        if (secure.getOrNull(key) == plain || secure.tryPut(key, plain)) {
+            if (!prefs.edit().remove(key).commit()) {
+                Log.w(TAG, "Migrated trusted-contact data kept a plaintext copy that could not be deleted")
+            }
+        } else {
+            warnMigrationDeferred()
+        }
+    }
+
+    /**
+     * Writes encrypted and removes any plaintext copy. Falls back to plaintext (logged) when
+     * encrypted storage is unavailable so alert routing never bricks; false only when both
+     * stores refuse. Caller must hold [LOCK].
+     */
+    private fun writeValue(key: String, value: String): Boolean {
+        if (secure.tryPut(key, value)) {
+            if (prefs.contains(key) && !prefs.edit().remove(key).commit()) {
+                Log.w(TAG, "Encrypted trusted-contact data kept a plaintext copy that could not be deleted")
+            }
+            return true
+        }
+        warnMigrationDeferred()
+        return prefs.edit().putString(key, value).commit()
+    }
+
+    private fun warnMigrationDeferred() {
+        val now = System.currentTimeMillis()
+        if (now - lastMigrationWarnAt >= MIGRATION_WARN_INTERVAL_MS) {
+            lastMigrationWarnAt = now
+            Log.w(TAG, "Encrypted storage unavailable; trusted contacts stay in plaintext for now")
+        }
+    }
+
+    private fun parseContacts(raw: String): List<TrustedContact> {
+        if (raw.length > MAX_SERIALIZED_CHARS) {
+            throw IllegalStateException("Trusted contacts storage exceeds the supported size")
+        }
+        val array = try {
+            JSONArray(raw)
+        } catch (error: Exception) {
+            throw IllegalStateException("Trusted contacts storage is corrupted", error)
+        }
+        if (array.length() > MAX_CONTACTS) {
+            throw IllegalStateException("Trusted contacts storage contains too many entries")
+        }
+
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i)
+                    ?: throw IllegalStateException("Trusted contact entry $i is invalid")
+                val value = item.optString("value").trim()
+                val label = item.optString("label").trim()
+                val channelName = item.optString("channel")
+                if (value.isEmpty() || value.length > MAX_CONTACT_VALUE_LENGTH) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid value")
+                }
+                if (label.length > MAX_LABEL_LENGTH) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid label")
+                }
+                val channel = try {
+                    ContactChannel.valueOf(channelName)
+                } catch (error: Exception) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid channel", error)
+                }
+                if (channel == ContactChannel.EMAIL && !EMAIL_PATTERN.matches(value)) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid email")
+                }
+                if (channel == ContactChannel.TELEGRAM && !TELEGRAM_TARGET_PATTERN.matches(value)) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid Telegram target")
+                }
+                if (channel == ContactChannel.PHONE &&
+                    com.deeper.vigil.notify.SmsAlertPolicy.normalizePhone(value).isEmpty()
+                ) {
+                    throw IllegalStateException("Trusted contact entry $i has an invalid phone")
+                }
+                add(TrustedContact(value, label.ifEmpty { value }, channel))
+            }
+        }
+    }
+
     private companion object {
+        const val TAG = "VigilTrustedContacts"
         val LOCK = Any()
         const val KEY_OWNER = "owner_telegram_id"
         const val KEY_LIST = "trusted_contacts"
@@ -167,6 +268,11 @@ class TrustedContacts(context: Context) {
         const val MAX_CONTACT_VALUE_LENGTH = 254
         const val MAX_LABEL_LENGTH = 100
         const val MAX_SERIALIZED_CHARS = 64 * 1024
+        const val MIGRATION_WARN_INTERVAL_MS = 60 * 60_000L
+
+        @Volatile
+        var lastMigrationWarnAt: Long = 0L
+
         val EMAIL_PATTERN = Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
         // Telegram Bot API accepts private-user chat IDs, not private-user @usernames, as chat_id.
         val TELEGRAM_TARGET_PATTERN = Regex("^[0-9]{1,20}$")

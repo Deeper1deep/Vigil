@@ -1,6 +1,8 @@
 package com.deeper.vigil.ui
 
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +15,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,13 +33,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.deeper.vigil.data.ServiceMode
+import com.deeper.vigil.data.SettingsTransfer
+import com.deeper.vigil.data.SettingsTransferException
+import com.deeper.vigil.notify.UpdateChecker
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.security.CodePolicy
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.Diagnostics
 import com.deeper.vigil.security.LauncherControl
-import com.deeper.vigil.security.appDetailsIntent
 import com.deeper.vigil.security.hasSms
 import com.deeper.vigil.security.SecretHash
 import com.deeper.vigil.security.requestDeviceAdminIntent
@@ -70,12 +76,130 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
     var error by remember { mutableStateOf("") }
     var hidden by remember { mutableStateOf(LauncherControl.isHidden(context)) }
     var iconNote by remember { mutableStateOf("") }
-    val smsReady = hasSms(context)
-    val smsSecret = remember { settings.smsSecret }
-    val smsSecureReady = settings.secureStorageAvailable && smsSecret.isNotBlank() && smsSecret != "غير متاح"
+    var smsReady by remember { mutableStateOf(hasSms(context)) }
+    var hasSmsSecret by remember { mutableStateOf(settings.hasSmsSecret) }
+    val smsSecureReady = settings.secureStorageAvailable
+    var smsAlerts by remember { mutableStateOf(settings.smsAlertsEnabled) }
+    var showRotateConfirm by remember { mutableStateOf(false) }
+    var shownSecret by remember { mutableStateOf("") }
+    var secretNote by remember { mutableStateOf("") }
+    val smsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { smsReady = hasSms(context) }
     var diag by remember { mutableStateOf(Diagnostics.report(context)) }
     var mode by remember { mutableStateOf(settings.serviceMode) }
     var dualEvidenceEnabled by remember { mutableStateOf(settings.dualCameraEvidenceEnabled) }
+    // Charger alerts live in the same prefs file VigilSettings uses; the
+    // feature reading "charger_alerts" is wired separately.
+    val settingsPrefs = remember {
+        context.getSharedPreferences("vigil_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var chargerAlerts by remember {
+        mutableStateOf(settingsPrefs.getBoolean(SettingsTransfer.CHARGER_ALERTS_KEY, false))
+    }
+    var exportPass by remember { mutableStateOf("") }
+    var exportPassConfirm by remember { mutableStateOf("") }
+    var importPass by remember { mutableStateOf("") }
+    var transferStatus by remember { mutableStateOf("") }
+    var transferBusy by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf("") }
+    var updateBusy by remember { mutableStateOf(false) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) {
+            transferStatus = "اتلغى التصدير، مفيش ملف اتعمل."
+        } else if (!transferBusy) {
+            val pass = exportPass
+            transferBusy = true
+            transferStatus = "جاري تشفير الإعدادات وكتابة الملف…"
+            Thread({
+                val result = runCatching {
+                    val envelope = SettingsTransfer.exportEnvelope(context, pass)
+                    val output = context.contentResolver.openOutputStream(uri, "wt")
+                        ?: throw SettingsTransferException("مش قادر أكتب في المكان اللي اخترته.")
+                    output.use { it.write(envelope.toByteArray(Charsets.UTF_8)) }
+                    "اتصدّرت الإعدادات مشفرة. احفظ كلمة السر، من غيرها الملف ملوش لازمة."
+                }
+                Handler(Looper.getMainLooper()).post {
+                    transferBusy = false
+                    result.onSuccess { message ->
+                        transferStatus = message
+                        exportPass = ""
+                        exportPassConfirm = ""
+                    }.onFailure { error ->
+                        transferStatus = (error as? SettingsTransferException)?.message
+                            ?: "تعذر التصدير: ${error.message ?: "خطأ غير معروف"}"
+                    }
+                }
+            }, "vigil-settings-export").start()
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null && !transferBusy) {
+            val pass = importPass
+            transferBusy = true
+            transferStatus = "جاري فك تشفير الملف والتحقق منه…"
+            Thread({
+                val result = runCatching {
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw SettingsTransferException("مش قادر أفتح الملف اللي اخترته.")
+                    val text = input.use { stream ->
+                        val collected = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val read = stream.read(buffer)
+                            if (read < 0) break
+                            collected.write(buffer, 0, read)
+                            if (collected.size() > 1_000_000) {
+                                throw SettingsTransferException(
+                                    "الملف كبير زيادة عن اللزوم، مش ملف إعدادات Vigil."
+                                )
+                            }
+                        }
+                        String(collected.toByteArray(), Charsets.UTF_8)
+                    }
+                    SettingsTransfer.importEnvelope(context, text, pass)
+                }
+                Handler(Looper.getMainLooper()).post {
+                    transferBusy = false
+                    result.onSuccess { report ->
+                        transferStatus = report.summaryArabic()
+                        importPass = ""
+                        // Reflect imported values in the fields above and
+                        // re-apply the parts that act immediately.
+                        phone = settings.ownerPhone
+                        reward = settings.rewardText
+                        token = settings.telegramBotToken
+                        ownerTelegramId = TrustedContacts(context).ownerTelegramId
+                        alertEmail = settings.alertEmail
+                        smtpUser = settings.smtpUser
+                        hasSmtpPassword = settings.smtpPassword.isNotEmpty()
+                        hasCode = settings.hasLockCode
+                        hasWipe = settings.hasWipeCode
+                        mode = settings.serviceMode
+                        dualEvidenceEnabled = settings.dualCameraEvidenceEnabled
+                        chargerAlerts = settingsPrefs.getBoolean(
+                            SettingsTransfer.CHARGER_ALERTS_KEY, false
+                        )
+                        LauncherControl.apply(context)
+                        hidden = LauncherControl.isHidden(context)
+                        if (settings.telegramBotToken.isNotEmpty()) {
+                            VigilService.start(context)
+                        }
+                        diag = Diagnostics.report(context)
+                    }.onFailure { error ->
+                        transferStatus = (error as? SettingsTransferException)?.message
+                            ?: "تعذر الاستيراد: ${error.message ?: "خطأ غير معروف"}"
+                    }
+                }
+            }, "vigil-settings-import").start()
+        }
+    }
 
     Column(
         Modifier
@@ -161,7 +285,21 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                     supportingText = { Text("أدخل Chat ID الرقمي (حتى 20 رقمًا)، وليس @username. لا يتم ربط أول شخص يرسل للبوت تلقائيًا.", color = VigilColors.TextTertiary) },
                     modifier = Modifier.fillMaxWidth(),
                 )
-
+                Spacer(Modifier.height(14.dp))
+                SectionTitle("تنبيه الشاحن", if (chargerAlerts) "شغال" else "مقفول")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "يبعت تنبيه لما حالة الشاحن تتغير (يتوصل أو يتفصل).",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (chargerAlerts) "إيقاف تنبيه الشاحن" else "تفعيل تنبيه الشاحن") {
+                    chargerAlerts = !chargerAlerts
+                    settingsPrefs.edit()
+                        .putBoolean(SettingsTransfer.CHARGER_ALERTS_KEY, chargerAlerts)
+                        .apply()
+                }
             }
         }
 
@@ -201,21 +339,65 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
                 SectionTitle("أوامر الرسائل", if (smsReady && smsSecureReady) "شغالة" else "متوقفة")
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    if (smsReady && smsSecureReady) {
-                        "لو مفيش إنترنت خالص، ابعت رسالة بالشكل دا:\n vigil ${smsSecret} lock"
-                    } else if (!smsSecureReady) {
-                        "أوامر الرسائل متوقفة لأن التخزين المشفر غير متاح. لن يتم استخدام سر غير محمي."
-                    } else {
-                        "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اضغط الزر تحت واسمح بالرسائل من صفحة التطبيق."
+                    when {
+                        !smsSecureReady ->
+                            "أوامر الرسائل متوقفة لأن التخزين المشفر غير متاح. لن يتم استخدام سر غير محمي."
+                        !hasSmsSecret ->
+                            "لسه مفيش سر لأوامر الرسائل. اضغط الزر تحت عشان يتعمل سر ويظهرلك مرة واحدة بس."
+                        smsReady ->
+                            "لو مفيش إنترنت خالص، ابعت رسالة من رقمك بالشكل دا:\n vigil <السر> lock\nالسر مش بيظهر هنا تاني حفاظًا عليه؛ لو نسيته غيّره من الزر تحت."
+                        else ->
+                            "صلاحية الرسائل مش ممنوحة، فالرسائل مش هتوصل. اسمح بيها من الزر تحت."
                     },
                     color = VigilColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall,
                 )
                 if (!smsReady && smsSecureReady) {
                     Spacer(Modifier.height(8.dp))
-                    PrimaryButton(text = "افتح صلاحيات التطبيق", onClick = {
-                        context.startActivity(appDetailsIntent(context))
+                    PrimaryButton(text = "اسمح بصلاحية الرسائل", onClick = {
+                        smsPermissionLauncher.launch(
+                            arrayOf(
+                                android.Manifest.permission.RECEIVE_SMS,
+                                android.Manifest.permission.SEND_SMS,
+                            )
+                        )
                     })
+                }
+                if (smsSecureReady) {
+                    Spacer(Modifier.height(8.dp))
+                    GhostButton(if (hasSmsSecret) "تغيير سر أوامر SMS" else "تعيين سر أوامر SMS") {
+                        showRotateConfirm = true
+                    }
+                }
+                if (secretNote.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(secretNote, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
+                }
+                Spacer(Modifier.height(14.dp))
+                SectionTitle(
+                    "تنبيهات SMS عند انقطاع النت",
+                    if (smsAlerts && smsReady) "شغالة" else "متوقفة",
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "لو تنبيه حرج (اقتحام، تغيير شريحة، إيقاف الحماية، مسح، وضع ميت) ماوصلش تليجرام ولا إيميل عشان النت مقطوع، " +
+                        "هيتبعت SMS لرقمك ولأرقام الأشخاص الموثوقين، بحد أقصى 5 رسائل في اليوم. " +
+                        if (smsReady) "" else "محتاجة صلاحية إرسال الرسائل الأول.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                GhostButton(if (smsAlerts) "إيقاف تنبيهات SMS" else "تفعيل تنبيهات SMS") {
+                    smsAlerts = !smsAlerts
+                    settings.smsAlertsEnabled = smsAlerts
+                    if (smsAlerts && !smsReady) {
+                        smsPermissionLauncher.launch(
+                            arrayOf(
+                                android.Manifest.permission.RECEIVE_SMS,
+                                android.Manifest.permission.SEND_SMS,
+                            )
+                        )
+                    }
                 }
                 Spacer(Modifier.height(14.dp))
                 SectionTitle("طريقة الشغل", modeLabel(mode))
@@ -515,6 +697,111 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
         Spacer(Modifier.height(12.dp))
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
+                SectionTitle("نسخة الإعدادات")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "تصدير الإعدادات وجهات الاتصال الموثوقة في ملف مشفر بكلمة سر من اختيارك " +
+                        "(تشفير AES-256). الملف بيضم توكن تيليجرام وكلمة سر الإيميل وأكواد القفل " +
+                        "والمسح في صورة مشفرة بس، ومفيش أي نسخة مكشوفة بتتكتب. " +
+                        "مش بيتصدّر: " + SettingsTransfer.EXCLUDED_ARABIC.joinToString("؛ ") + ".",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = exportPass,
+                    onValueChange = { exportPass = it },
+                    label = { Text("كلمة سر التصدير (8 حروف على الأقل)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = exportPassConfirm,
+                    onValueChange = { exportPassConfirm = it },
+                    label = { Text("تأكيد كلمة سر التصدير") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(text = "تصدير الإعدادات", onClick = {
+                    when {
+                        transferBusy -> Unit
+                        exportPass.length < SettingsTransfer.MIN_PASSPHRASE_LENGTH ->
+                            transferStatus = "كلمة سر التصدير لازم تكون 8 حروف على الأقل."
+                        exportPass != exportPassConfirm ->
+                            transferStatus = "كلمة السر وتأكيدها مش زي بعض."
+                        else -> exportLauncher.launch("vigil-settings-encrypted.json")
+                    }
+                })
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = importPass,
+                    onValueChange = { importPass = it },
+                    label = { Text("كلمة سر ملف الاستيراد") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                PrimaryButton(text = "استيراد الإعدادات", onClick = {
+                    when {
+                        transferBusy -> Unit
+                        importPass.isEmpty() ->
+                            transferStatus = "اكتب كلمة سر الاستيراد الأول."
+                        else -> importLauncher.launch(arrayOf("*/*"))
+                    }
+                })
+                if (transferStatus.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        transferStatus,
+                        color = VigilColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                SectionTitle("التحديثات")
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "فحص يدوي بس: بيقارن إصدارك بآخر إصدار منشور على GitHub، " +
+                        "ومفيش تنزيل تلقائي.",
+                    color = VigilColors.TextTertiary,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Spacer(Modifier.height(8.dp))
+                PrimaryButton(
+                    text = if (updateBusy) "جاري الفحص…" else "فحص التحديثات",
+                    onClick = {
+                        if (!updateBusy) {
+                            updateBusy = true
+                            updateStatus = ""
+                            Thread({
+                                val result = UpdateChecker.checkNow(context)
+                                Handler(Looper.getMainLooper()).post {
+                                    updateStatus = result
+                                    updateBusy = false
+                                }
+                            }, "vigil-update-check").start()
+                        }
+                    },
+                )
+                if (updateStatus.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        updateStatus,
+                        color = VigilColors.TextSecondary,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+        VigilCard(Modifier.fillMaxWidth()) {
+            Column {
                 SectionTitle("عن التطبيق")
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -533,5 +820,68 @@ fun SettingsScreen(snapshot: PermissionSnapshot, onOpenSetup: () -> Unit) {
         }
 
         Spacer(Modifier.height(90.dp))
+    }
+    if (showRotateConfirm) {
+        AlertDialog(
+            onDismissRequest = { showRotateConfirm = false },
+            title = { Text(if (hasSmsSecret) "تغيير سر أوامر SMS؟" else "تعيين سر أوامر SMS؟") },
+            text = {
+                Text(
+                    if (hasSmsSecret) {
+                        "السر القديم هيوقف فورًا، وأي رسالة بيه هتترفض. السر الجديد هيظهر مرة واحدة بس، احفظه في مكان آمن."
+                    } else {
+                        "هيتعمل سر جديد لأوامر الرسائل ويظهر مرة واحدة بس. احفظه في مكان آمن."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRotateConfirm = false
+                    val fresh = settings.rotateSmsSecret()
+                    if (fresh == null) {
+                        secretNote = "تعذر تغيير السر لأن التخزين المشفر غير متاح. السر القديم لسه شغال."
+                    } else {
+                        hasSmsSecret = true
+                        shownSecret = fresh
+                        secretNote = ""
+                    }
+                }) { Text("تمام، غيّر") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRotateConfirm = false }) { Text("إلغاء") }
+            },
+        )
+    }
+    if (shownSecret.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { shownSecret = "" },
+            title = { Text("سر أوامر SMS الجديد") },
+            text = {
+                Column {
+                    Text("دا هيظهر مرة واحدة بس ومش هيتعرض تاني:")
+                    Spacer(Modifier.height(10.dp))
+                    Text(shownSecret, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "ابعت من رقمك: vigil $shownSecret lock",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = VigilColors.TextSecondary,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Vigil SMS secret", shownSecret)
+                    )
+                    secretNote = "اتنسخ السر. احفظه في مكان آمن وامسحه من الحافظة بعدها."
+                    shownSecret = ""
+                }) { Text("نسخ") }
+            },
+            dismissButton = {
+                TextButton(onClick = { shownSecret = "" }) { Text("حفظته") }
+            },
+        )
     }
 }

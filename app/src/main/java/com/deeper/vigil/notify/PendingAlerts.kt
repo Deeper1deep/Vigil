@@ -25,13 +25,15 @@ data class PendingAlert(
     val telegramPermanentlyFailedTargets: Set<String> = emptySet(),
     /** Stable queue identity; required because identical events are distinct alerts. */
     val id: String = UUID.randomUUID().toString(),
+    /** Critical SMS fallback already sent for this alert; never text the same alert twice. */
+    val smsSent: Boolean = false,
 )
 
 class PendingAlerts(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences("vigil_pending", Context.MODE_PRIVATE)
 
-    fun add(title: String, detail: String) = synchronized(LOCK) {
+    fun add(title: String, detail: String): PendingAlert = synchronized(LOCK) {
         require(title.isNotBlank()) { "Pending alert title is invalid" }
         // Truncate instead of dropping: a long detail must never lose the alert itself.
         val safeTitle = title.take(MAX_TITLE_LENGTH)
@@ -43,8 +45,14 @@ class PendingAlerts(context: Context) {
         check(items.size < MAX) {
             "Pending alert queue is full; refusing to discard older alerts"
         }
-        items.add(PendingAlert(now, safeTitle, safeDetail))
+        val item = PendingAlert(now, safeTitle, safeDetail)
+        items.add(item)
         save(items)
+        item
+    }
+
+    fun markSmsSent(item: PendingAlert) = synchronized(LOCK) {
+        save(readItems().map { if (it.sameAlert(item)) it.copy(smsSent = true) else it })
     }
 
     /** Record a failed attempt with exponential backoff, capped at one hour. */
@@ -155,6 +163,7 @@ class PendingAlerts(context: Context) {
                         item.optJSONArray("telegramDeliveredTargets").toStringSet(),
                         item.optJSONArray("telegramPermanentlyFailedTargets").toStringSet(),
                         id,
+                        item.optBoolean("smsSent", false),
                     )
                 )
             }
@@ -182,6 +191,7 @@ class PendingAlerts(context: Context) {
                     .put("telegramDeliveredTargets", JSONArray().apply {
                         it.telegramDeliveredTargets.sorted().forEach(::put)
                     })
+                    .put("smsSent", it.smsSent)
                     .put("telegramPermanentlyFailedTargets", JSONArray().apply {
                         it.telegramPermanentlyFailedTargets.sorted().forEach(::put)
                     })

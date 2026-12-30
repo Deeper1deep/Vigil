@@ -70,40 +70,56 @@ class SmsCommandReceiver : BroadcastReceiver() {
             if (words.size < 3 || !words[0].equals("vigil", ignoreCase = true)) return@forEach
 
             val age = System.currentTimeMillis() - message.timestampMillis
-            when {
-                owner.isEmpty() || !sameNumber(sender.filter { it.isDigit() }, owner) -> {
-                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", "تم رفض أمر SMS من رقم غير موثوق؛ محتوى الرسالة لم يُسجل.", sender))
-                    return@forEach
-                }
-                age < 0L || age > TEN_MINUTES -> {
-                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", "تم رفض أمر SMS قديم أو بتاريخ غير صالح؛ محتوى الرسالة لم يُسجل.", sender))
-                    return@forEach
-                }
-                !java.security.MessageDigest.isEqual(
-                    words[1].lowercase().toByteArray(), secret.lowercase().toByteArray()
-                ) -> {
-                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", "تم رفض أمر SMS بسبب سر غير صحيح؛ محتوى الرسالة لم يُسجل.", sender))
-                    return@forEach
-                }
-                words[2].equals("wipe", ignoreCase = true) -> {
-                    log.tryAdd(LogEntry(System.currentTimeMillis(), "محاولة مسح برسالة", "المسح مش مسموح من SMS", sender))
-                    reply(context, message, "المسح مش بيتنفذ من رسالة. استخدم تليجرام.")
-                    return@forEach
-                }
-            }
-
             val fingerprint = MessageDigest.getInstance("SHA-256")
                 .digest("$sender|\u0000${message.timestampMillis}|\u0000$body".toByteArray(Charsets.UTF_8))
                 .joinToString("") { byte -> "%02x".format(byte.toInt() and 0xff) }
             val replayPrefs = context.getSharedPreferences(REPLAY_PREFS, Context.MODE_PRIVATE)
-            // Receivers may run concurrently. Claim the fingerprint atomically in-process before
-            // executing the command so two deliveries cannot both pass the replay check.
+            val seen = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty()
+            // One pure decision for every rejection reason, in the original order:
+            // owner number, freshness, secret, wipe refusal, replay.
+            when (com.deeper.vigil.security.SmsCommandPolicy.decide(
+                senderDigits = sender.filter { it.isDigit() },
+                ownerDigits = owner,
+                ageMs = age,
+                candidateSecret = words[1],
+                storedSecret = secret,
+                command = words[2],
+                fingerprint = fingerprint,
+                seenFingerprints = seen,
+            )) {
+                com.deeper.vigil.security.SmsCommandPolicy.Decision.REJECT_UNKNOWN_NUMBER -> {
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر من رقم مش معروف", "تم رفض أمر SMS من رقم غير موثوق؛ محتوى الرسالة لم يُسجل.", sender))
+                    return@forEach
+                }
+                com.deeper.vigil.security.SmsCommandPolicy.Decision.REJECT_STALE -> {
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر خارج نافذة الصلاحية", "تم رفض أمر SMS قديم أو بتاريخ غير صالح؛ محتوى الرسالة لم يُسجل.", sender))
+                    return@forEach
+                }
+                com.deeper.vigil.security.SmsCommandPolicy.Decision.REJECT_WRONG_SECRET -> {
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر بسر غلط", "تم رفض أمر SMS بسبب سر غير صحيح؛ محتوى الرسالة لم يُسجل.", sender))
+                    return@forEach
+                }
+                com.deeper.vigil.security.SmsCommandPolicy.Decision.REJECT_WIPE -> {
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "محاولة مسح برسالة", "المسح مش مسموح من SMS", sender))
+                    reply(context, message, "المسح مش بيتنفذ من رسالة. استخدم تليجرام.")
+                    return@forEach
+                }
+                com.deeper.vigil.security.SmsCommandPolicy.Decision.REJECT_REPLAY -> {
+                    log.tryAdd(LogEntry(System.currentTimeMillis(), "رسالة أمر مكررة", "تم رفض إعادة تنفيذ نفس رسالة SMS.", sender))
+                    return@forEach
+                }
+                com.deeper.vigil.security.SmsCommandPolicy.Decision.ALLOW -> Unit
+            }
+
+            // Receivers may run concurrently. Claim the fingerprint atomically in-process
+            // before executing so two deliveries cannot both pass the replay check; the
+            // policy check above is re-verified against the freshest set inside the lock.
             val replayDecision = synchronized(REPLAY_LOCK) {
-                val seen = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty().toSet()
+                val current = replayPrefs.getStringSet(KEY_SEEN, emptySet()).orEmpty().toSet()
                 when {
-                    fingerprint in seen -> ReplayDecision.DUPLICATE
+                    fingerprint in current -> ReplayDecision.DUPLICATE
                     replayPrefs.edit()
-                        .putStringSet(KEY_SEEN, (seen + fingerprint).toList().takeLast(MAX_SEEN_MESSAGES).toSet())
+                        .putStringSet(KEY_SEEN, (current + fingerprint).toList().takeLast(MAX_SEEN_MESSAGES).toSet())
                         .commit() -> ReplayDecision.ACCEPTED
                     else -> ReplayDecision.PERSISTENCE_FAILED
                 }
@@ -121,15 +137,44 @@ class SmsCommandReceiver : BroadcastReceiver() {
             }
 
             val command = words.drop(2).joinToString(" ")
-            val answer = CommandHandler.handle(context, command, "رسالة من $sender")
-            reply(context, message, answer)
+            // Commands run off the receiver's main thread: /update is a blocking
+            // network call and /loc can wait for a fresh fix, neither of which may
+            // hold a broadcast. goAsync keeps the process alive for the answer; the
+            // replay fingerprint above was already claimed synchronously, so a
+            // redelivery during execution is still refused. The same owner-number +
+            // secret + freshness checks above gate every command, new ones included;
+            // only wipe stays refused over SMS.
+            val pendingResult = goAsync()
+            val appContext = context.applicationContext
+            Thread({
+                try {
+                    val answer = runCatching {
+                        CommandHandler.handle(appContext, command, "رسالة من $sender")
+                    }.getOrElse { "حصل خطأ أثناء تنفيذ الأمر." }
+                    reply(appContext, message, answer)
+                } finally {
+                    pendingResult.finish()
+                }
+            }, "vigil-sms-command").apply {
+                isDaemon = true
+                start()
+            }
         }
     }
 
     private fun reply(context: Context, message: SmsMessage, text: String) {
         val target = message.originatingAddress ?: return
         runCatching {
-            SmsManager.getDefault().sendTextMessage(target, null, text, null, null)
+            // Long replies (/help, /history, /lost) do not fit one SMS segment;
+            // sendTextMessage would fail or truncate them, so split properly.
+            @Suppress("DEPRECATION")
+            val sms = SmsManager.getDefault()
+            val parts = sms.divideMessage(text)
+            if (parts.size <= 1) {
+                sms.sendTextMessage(target, null, text, null, null)
+            } else {
+                sms.sendMultipartTextMessage(target, null, parts, null, null)
+            }
         }.onFailure {
             EventLog(context).tryAdd(
                 LogEntry(System.currentTimeMillis(), "الرد على الرسالة مابعتش", it.message.orEmpty(), target)
@@ -137,19 +182,10 @@ class SmsCommandReceiver : BroadcastReceiver() {
         }
     }
 
-    /** Equal numbers, or the same last ten digits when both are full numbers. Never a 9-digit suffix. */
-    private fun sameNumber(incoming: String, owner: String): Boolean {
-        if (incoming.isEmpty() || owner.isEmpty()) return false
-        if (incoming == owner) return true
-        val shorter = minOf(incoming.length, owner.length)
-        return shorter >= 10 && incoming.takeLast(10) == owner.takeLast(10)
-    }
-
     private enum class ReplayDecision { ACCEPTED, DUPLICATE, PERSISTENCE_FAILED }
 
     private companion object {
         val REPLAY_LOCK = Any()
-        const val TEN_MINUTES = 10 * 60 * 1000L
         const val REPLAY_PREFS = "vigil_sms_replay"
         const val KEY_SEEN = "seen_fingerprints"
         const val MAX_SEEN_MESSAGES = 64

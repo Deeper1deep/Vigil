@@ -90,6 +90,10 @@ object Diagnostics {
             appendLine(
                 "أدلة معلقة: " + (pendingEvidenceCount(context)?.toString() ?: "مش معروف")
             )
+            appendLine(
+                "أدلة محجورة (تالفة، مش بتتعاد): " +
+                    (quarantinedEvidenceCount(context)?.toString() ?: "مش معروف")
+            )
             appendLine("كود القفل: ${mark(settings.hasLockCode)}")
             appendLine("كود المسح: ${mark(settings.hasWipeCode)}")
             appendLine("الإيميل: ${mark(settings.emailConfigured)}")
@@ -108,9 +112,19 @@ object Diagnostics {
         }
     }
 
-    /** Evidence not yet delivered to every destination; null when the store cannot be read. */
+    /**
+     * Evidence not yet delivered to every destination, excluding quarantined
+     * (damaged) records; null when the store cannot be read.
+     */
     fun pendingEvidenceCount(context: Context): Int? = runCatching {
-        EvidenceStore(context).list().count { it.state != EvidenceDeliveryState.DELIVERED }
+        EvidenceStore(context).list().count {
+            !it.quarantined && it.state != EvidenceDeliveryState.DELIVERED
+        }
+    }.getOrNull()
+
+    /** Quarantined (damaged, never retried) evidence; null when unreadable. */
+    fun quarantinedEvidenceCount(context: Context): Int? = runCatching {
+        EvidenceStore.quarantinedCount(context)
     }.getOrNull()
 
     private fun format(at: Long) =

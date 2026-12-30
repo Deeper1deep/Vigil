@@ -44,4 +44,16 @@ object CapturePolicy {
 
     fun shouldRun(now: Long, lastRunAt: Long, force: Boolean): Boolean =
         force || lastRunAt == 0L || now - lastRunAt >= COOLDOWN_MS
+
+    /**
+     * Steps for an explicit owner command (/photo, /video, /audio), or null for anything
+     * else. The owner asked for exactly these steps, so the per-type intruder toggles in
+     * settings do not trim them; permissions still do (see [runnableSteps]).
+     */
+    fun stepsForOwnerCommand(command: String): List<Step>? = when (command.lowercase()) {
+        "photo" -> listOf(Step.FRONT_PHOTO, Step.BACK_PHOTO)
+        "video" -> listOf(Step.FRONT_VIDEO, Step.BACK_VIDEO)
+        "audio" -> listOf(Step.AUDIO)
+        else -> null
+    }
 }

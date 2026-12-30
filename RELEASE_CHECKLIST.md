@@ -39,3 +39,9 @@ Never commit keystores, passwords, bot tokens, SMTP credentials, or the full fin
 - [ ] 1.0.13: verify Dead Mode masked entry + lockout after 5 wrong codes, correct code works after delay; trivial PIN rejected at set; wipe code equal to lock code rejected.
 - [ ] 1.0.13: verify evidence email arrives only at the owner alert address, not trusted contacts; front photo reaches Telegram before the sequence ends; grouped email still arrives once with all files.
 - [ ] 1.0.13: verify fresh install defaults to visible service mode; retry-failed button in log screen re-sends permanently failed evidence.
+- [ ] 1.0.14: verify /photo /video /audio from Telegram and SMS; queued behind an active sequence; tap-to-capture reply when not armed.
+- [ ] 1.0.14: verify /lost bundle and /msg set/clear; /history shows encrypted entries with maps links; clear works in Control.
+- [ ] 1.0.14: export settings, import on a fresh install with correct passphrase; wrong passphrase and tampered file rejected with no partial apply.
+- [ ] 1.0.14: verify capture arming and service-mode behavior match 1.0.11 (1.0.12 reverted); bot stays responsive screen-off in the owner's chosen mode.
+- [ ] SMS fallback: airplane-mode critical alert (SIM/break-in) texts owner + phone contacts once; ordinary alert does not; 6th critical alert in a day does not text; toggle off and permission denied both stop SMS.
+- [ ] SMS secret rotation: old secret command rejected, new secret works; secret not visible in Settings after the one-time dialog.

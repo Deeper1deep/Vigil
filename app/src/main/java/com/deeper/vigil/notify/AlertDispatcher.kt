@@ -2,7 +2,11 @@ package com.deeper.vigil.notify
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.Manifest
+import android.content.pm.PackageManager
 import android.net.NetworkCapabilities
+import android.telephony.SmsManager
+import androidx.core.content.ContextCompat
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.LogEntry
 import com.deeper.vigil.data.TrustedContacts
@@ -60,10 +64,11 @@ object AlertDispatcher {
             log.tryAdd(LogEntry(now, title, detail, actor))
         }
 
+        var queuedItem: PendingAlert? = null
         val queued = runCatching {
             val pending = PendingAlerts(appContext)
             try {
-                pending.add(title, detail)
+                queuedItem = pending.add(title, detail)
             } catch (error: Exception) {
                 // A full queue must never silently drop a critical alert: evict the oldest
                 // non-critical pending alert to make room. If every queued alert is also
@@ -75,7 +80,7 @@ object AlertDispatcher {
                 }
                 if (evictable == null) throw error
                 pending.remove(evictable)
-                pending.add(title, detail)
+                queuedItem = pending.add(title, detail)
                 log.tryAdd(
                     LogEntry(
                         System.currentTimeMillis(),
@@ -99,7 +104,17 @@ object AlertDispatcher {
             }
             false
         }
-        if (!queued || !isOnline(appContext)) return
+        if (!queued) return
+        if (!isOnline(appContext)) {
+            // No internet at all: a critical alert goes out by SMS right away instead of
+            // waiting in the queue for a network that may never come back. The queued copy
+            // still flushes later; smsSent stops the same alert being texted twice.
+            val item = queuedItem
+            if (critical && item != null) {
+                runCatching { executor.execute { runCatching { sendSmsFallback(appContext, item) } } }
+            }
+            return
+        }
 
         // The queue remains authoritative; a failed or interrupted flush leaves the item pending.
         runCatching {
@@ -124,7 +139,14 @@ object AlertDispatcher {
     fun flushQueue(context: Context): Boolean {
         val appContext = context.applicationContext
         val pending = PendingAlerts(appContext)
-        if (!isOnline(appContext)) return pending.list().isEmpty()
+        if (!isOnline(appContext)) {
+            // Offline flush attempt: critical alerts that never got their SMS fallback
+            // (e.g. queued before a reboot) get it now, still once per alert.
+            pending.list()
+                .filter { AlertGatePolicy.isCritical(it.title) && !it.smsSent }
+                .forEach { runCatching { sendSmsFallback(appContext, it) } }
+            return pending.list().isEmpty()
+        }
         val now = System.currentTimeMillis()
         pending.list()
             .filter { it.nextAttemptAt <= now }
@@ -139,6 +161,12 @@ object AlertDispatcher {
                 runCatching { pending.remove(item) }
             } else {
                 runCatching { pending.markAttemptFailed(item) }
+                // Internet channels failed for a critical alert: SMS fallback, once per
+                // alert and under the daily cap. Failure here only logs; it never queues
+                // another alert, so there is no loop.
+                if (AlertGatePolicy.isCritical(item.title) && !item.smsSent) {
+                    runCatching { sendSmsFallback(appContext, item) }
+                }
             }
             // A failing alert must not block newer ones behind it; it stays queued and
             // is retried on the next flush while the rest of the batch proceeds.
@@ -209,7 +237,7 @@ object AlertDispatcher {
                         targetKey in item.telegramPermanentlyFailedTargets -> everyTargetDelivered = false
                         else -> {
                             try {
-                                sendTelegram(token, chatId, "${item.title}\n${item.detail}")
+                                sendTelegram(token, chatId, com.deeper.vigil.net.BotStyle.wrap("🚨", item.title, item.detail))
                                 queue.markTelegramTargetDelivered(item, targetKey)
                             } catch (error: Exception) {
                                 everyTargetDelivered = false
@@ -238,6 +266,77 @@ object AlertDispatcher {
         }
 
         return hasConfiguredDestination && everyTargetDelivered
+    }
+
+    /**
+     * Sends one critical alert by SMS to the owner phone + trusted phone contacts.
+     * Returns how many messages were handed to SmsManager. Daily cap is persisted so a
+     * restart cannot reset it; the per-alert smsSent flag is set before sending so a
+     * crash mid-send cannot re-text the same alert on the next flush.
+     */
+    @Synchronized
+    private fun sendSmsFallback(context: Context, item: PendingAlert): Int {
+        val settings = VigilSettings(context)
+        val permission = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.SEND_SMS,
+        ) == PackageManager.PERMISSION_GRANTED
+        val recipients = SmsAlertPolicy.recipients(
+            settings.ownerPhone,
+            runCatching { TrustedContacts(context).phones() }.getOrDefault(emptyList()),
+        )
+        val sentToday = smsSentToday(context)
+        if (!SmsAlertPolicy.shouldSend(
+                critical = AlertGatePolicy.isCritical(item.title),
+                enabled = settings.smsAlertsEnabled,
+                permissionGranted = permission,
+                internetDelivered = false,
+                sentToday = sentToday,
+                recipientCount = recipients.size,
+            )
+        ) return 0
+        val targets = recipients.take(SmsAlertPolicy.allowedRecipients(sentToday, recipients.size))
+        if (targets.isEmpty()) return 0
+        runCatching { PendingAlerts(context).markSmsSent(item) }
+        val text = SmsAlertPolicy.text(item.title, item.detail)
+        var sent = 0
+        for (target in targets) {
+            val ok = runCatching {
+                @Suppress("DEPRECATION")
+                val sms = SmsManager.getDefault()
+                val parts = sms.divideMessage(text)
+                if (parts.size <= 1) {
+                    sms.sendTextMessage(target, null, text, null, null)
+                } else {
+                    sms.sendMultipartTextMessage(target, null, parts, null, null)
+                }
+            }.isSuccess
+            if (ok) sent++
+            EventLog(context).tryAdd(
+                LogEntry(
+                    System.currentTimeMillis(),
+                    if (ok) "تنبيه SMS اتبعت" else "تنبيه SMS مابعتش",
+                    "تنبيه حرج «${item.title}» ${if (ok) "اتبعت" else "مابعتش"} برسالة نصية لعدم وصوله بالنت.",
+                    target,
+                )
+            )
+        }
+        if (sent > 0) recordSmsSent(context, sent)
+        return sent
+    }
+
+    private fun smsSentToday(context: Context): Int {
+        val prefs = context.getSharedPreferences(SMS_PREFS, Context.MODE_PRIVATE)
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+        return if (prefs.getString(KEY_SMS_DAY, "") == today) prefs.getInt(KEY_SMS_COUNT, 0) else 0
+    }
+
+    private fun recordSmsSent(context: Context, count: Int) {
+        val prefs = context.getSharedPreferences(SMS_PREFS, Context.MODE_PRIVATE)
+        val today = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+            .format(java.util.Date())
+        val current = if (prefs.getString(KEY_SMS_DAY, "") == today) prefs.getInt(KEY_SMS_COUNT, 0) else 0
+        prefs.edit().putString(KEY_SMS_DAY, today).putInt(KEY_SMS_COUNT, current + count).commit()
     }
 
     /** Persist only a one-way target fingerprint, never the bot token or raw chat ID. */
@@ -282,6 +381,9 @@ object AlertDispatcher {
     }
 
     private const val MAX_FLUSH_BATCH = 3
+    private const val SMS_PREFS = "vigil_sms_alerts"
+    private const val KEY_SMS_DAY = "day"
+    private const val KEY_SMS_COUNT = "count"
 }
 
 /**

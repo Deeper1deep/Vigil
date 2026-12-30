@@ -149,7 +149,27 @@ object EvidenceDelivery {
         try {
             store.pending(attemptedTargets.toSet()).forEach { record ->
                 val file = try {
-                    store.fileFor(record) ?: throw IOException("Evidence file is missing or changed")
+                    // A missing stored file will not reappear on retry.
+                    store.fileFor(record)
+                        ?: throw EvidenceCorruptException("Evidence file is missing or changed")
+                } catch (error: EvidenceCorruptException) {
+                    // H7 quarantine: damaged/altered bytes are never retried
+                    // and never block the remaining records; the owner sees
+                    // the count in the log screen / diagnostics and can delete.
+                    val reason = error.message ?: "Evidence file is damaged or altered"
+                    store.markQuarantined(record.id, reason)
+                    EventLog(appContext).tryAdd(
+                        LogEntry(
+                            at = System.currentTimeMillis(),
+                            title = "دليل تالف اتحط في الحجر",
+                            detail = "الحدث ${record.eventId}: الملف المحفوظ فشل فك تشفيره " +
+                                "($reason)، فمش هيتعاد إرساله ومش هيعطّل باقي الأدلة. " +
+                                "تقدر تمسحه من شاشة السجل.",
+                            actor = "تسليم الأدلة",
+                        )
+                    )
+                    failed++
+                    return@forEach
                 } catch (error: Exception) {
                     store.markFailed(record.id, error.message ?: "Evidence file unavailable")
                     failed++
