@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.deeper.vigil.AppSession
 import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.evidence.EvidenceDelivery
 import com.deeper.vigil.evidence.EvidenceStore
@@ -111,7 +111,7 @@ fun LogScreen() {
                 style = MaterialTheme.typography.titleLarge,
                 modifier = Modifier.weight(1f),
             )
-            Button(onClick = { refreshToken++ }) { Text("تحديث") }
+            GhostButton(text = "تحديث", onClick = { refreshToken++ })
             Spacer(Modifier.width(8.dp))
             StatusChip("${entries.size} حدث", VigilColors.TextSecondary, filled = false)
         }
@@ -141,17 +141,16 @@ fun LogScreen() {
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(10.dp))
-                Button(
+                PrimaryButton(
+                    text = if (evidenceBusy) "جاري حفظ وإرسال الدليل…" else "اختيار دليل وإرساله",
                     onClick = {
+                        AppSession.beginExternalFlow()
                         evidencePicker.launch(
                             arrayOf("image/jpeg", "image/png", "image/webp", "video/mp4", "audio/mp4", "audio/3gpp")
                         )
                     },
                     enabled = !evidenceBusy,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(if (evidenceBusy) "جاري حفظ وإرسال الدليل…" else "اختيار دليل وإرساله")
-                }
+                )
                 if (evidenceStatus.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
                     Text(evidenceStatus, color = VigilColors.TextSecondary, style = MaterialTheme.typography.bodySmall)
@@ -165,7 +164,8 @@ fun LogScreen() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    PrimaryButton(
+                        text = "إعادة إرسال الأدلة الفاشلة",
                         onClick = {
                             if (!evidenceBusy) {
                                 evidenceBusy = true
@@ -203,10 +203,7 @@ fun LogScreen() {
                             }
                         },
                         enabled = !evidenceBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("إعادة إرسال الأدلة الفاشلة")
-                    }
+                    )
                 }
                 if (quarantinedCount > 0) {
                     Spacer(Modifier.height(10.dp))
@@ -218,7 +215,8 @@ fun LogScreen() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Spacer(Modifier.height(8.dp))
-                    Button(
+                    PrimaryButton(
+                        text = "مسح الأدلة المحجورة",
                         onClick = {
                             if (!evidenceBusy) {
                                 evidenceBusy = true
@@ -238,10 +236,7 @@ fun LogScreen() {
                             }
                         },
                         enabled = !evidenceBusy,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("مسح الأدلة المحجورة")
-                    }
+                    )
                 }
             }
         }

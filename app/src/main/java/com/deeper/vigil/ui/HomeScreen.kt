@@ -33,7 +33,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -42,8 +44,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.ui.theme.VigilColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun HomeScreen(
@@ -51,6 +57,10 @@ fun HomeScreen(
     onOpenSetup: () -> Unit,
     onQuickAction: (Int) -> Unit,
 ) {
+    val context = LocalContext.current
+    val latestEvent = remember(context) {
+        runCatching { EventLog(context).list().firstOrNull() }.getOrNull()
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -142,8 +152,20 @@ fun HomeScreen(
                 IconTile(Icons.Filled.Notifications, VigilColors.TextSecondary, VigilColors.Surface2, 38)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("مفيش تنبيهات لسه", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
-                    Text("أي محاولة فتح أو تغيير شريحة هتظهر هنا", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                    if (latestEvent == null) {
+                        Text("مفيش أحداث لسه", color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
+                        Text("أي محاولة فتح أو تغيير شريحة هتظهر هنا", color = VigilColors.TextTertiary, style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        val time = remember(latestEvent.at) {
+                            SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(latestEvent.at))
+                        }
+                        Text(latestEvent.title, color = VigilColors.Text, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            listOf(latestEvent.actor, time).filter { it.isNotBlank() }.joinToString(" · "),
+                            color = VigilColors.TextTertiary,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
                 }
             }
         }

@@ -57,10 +57,6 @@ object SettingsTransfer {
     const val ITERATIONS = 120_000
     const val MIN_PASSPHRASE_LENGTH = 8
 
-    /** Raw pref key shared with the charger-alerts feature; same file VigilSettings uses. */
-    const val CHARGER_ALERTS_KEY = "charger_alerts"
-    private const val SETTINGS_PREFS = "vigil_settings"
-
     private const val PAYLOAD_VERSION = 1
     private const val SALT_BYTES = 16
     private const val IV_BYTES = 12
@@ -208,9 +204,7 @@ object SettingsTransfer {
             )
         }
         val contacts = TrustedContacts(context)
-        val chargerAlerts = context.applicationContext
-            .getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
-            .getBoolean(CHARGER_ALERTS_KEY, false)
+        val chargerAlerts = settings.chargerAlerts
         val contactList = try {
             contacts.list()
         } catch (error: Exception) {
@@ -405,8 +399,6 @@ object SettingsTransfer {
     private fun applyParsed(context: Context, parsed: ParsedImport): SettingsImportReport {
         val settings = VigilSettings(context)
         val contacts = TrustedContacts(context)
-        val prefs = context.applicationContext
-            .getSharedPreferences(SETTINGS_PREFS, Context.MODE_PRIVATE)
         if (parsed.hasSecrets && !settings.secureStorageAvailable) {
             throw SettingsTransferException(
                 "التخزين المشفر غير متاح على الجهاز ده، فالاستيراد وقف قبل أي تغيير " +
@@ -414,7 +406,7 @@ object SettingsTransfer {
             )
         }
         // Snapshot for best-effort rollback; contacts added are tracked too.
-        val before = snapshot(settings, contacts, prefs.getBoolean(CHARGER_ALERTS_KEY, false))
+        val before = snapshot(settings, contacts)
         val addedContacts = mutableListOf<String>()
         var applied = 0
         var contactsImported = 0
@@ -432,9 +424,7 @@ object SettingsTransfer {
             parsed.capturePhotos?.let { settings.capturePhotos = it; applied++ }
             parsed.captureVideos?.let { settings.captureVideos = it; applied++ }
             parsed.captureAudio?.let { settings.captureAudio = it; applied++ }
-            parsed.chargerAlerts?.let {
-                prefs.edit().putBoolean(CHARGER_ALERTS_KEY, it).apply(); applied++
-            }
+            parsed.chargerAlerts?.let { settings.chargerAlerts = it; applied++ }
             parsed.ownerChatId?.let { settings.ownerChatId = it; applied++ }
             // Empty secrets in the file never clear credentials already on the
             // device; they are reported as skipped instead.
@@ -480,7 +470,7 @@ object SettingsTransfer {
                 }
             }
         } catch (error: Exception) {
-            rollback(settings, contacts, prefs, before, addedContacts)
+            rollback(settings, contacts, before, addedContacts)
             if (error is SettingsTransferException) throw error
             throw SettingsTransferException(
                 "الاستيراد وقف في النص، وحاولنا نرجّع القيم القديمة. ${error.message.orEmpty()}",
@@ -534,13 +524,12 @@ object SettingsTransfer {
     private fun snapshot(
         settings: VigilSettings,
         contacts: TrustedContacts,
-        chargerAlerts: Boolean,
     ) = Snapshot(
         settings.backupTarget, settings.alertEmail, settings.ownerPhone,
         settings.rewardText, settings.hideServiceNotification, settings.serviceMode,
         settings.hideLauncher, settings.dualCameraEvidenceEnabled,
         settings.capturePhotos, settings.captureVideos, settings.captureAudio,
-        chargerAlerts, settings.ownerChatId, settings.telegramBotToken,
+        settings.chargerAlerts, settings.ownerChatId, settings.telegramBotToken,
         settings.smtpUser, settings.smtpPassword, settings.lockCodeHash,
         settings.lockCodeLength, settings.wipeCodeHash,
         runCatching { contacts.ownerTelegramId }.getOrDefault(""),
@@ -549,7 +538,6 @@ object SettingsTransfer {
     private fun rollback(
         settings: VigilSettings,
         contacts: TrustedContacts,
-        prefs: android.content.SharedPreferences,
         before: Snapshot,
         addedContacts: List<String>,
     ) {
@@ -565,7 +553,7 @@ object SettingsTransfer {
             settings.capturePhotos = before.capturePhotos
             settings.captureVideos = before.captureVideos
             settings.captureAudio = before.captureAudio
-            prefs.edit().putBoolean(CHARGER_ALERTS_KEY, before.chargerAlerts).apply()
+            settings.chargerAlerts = before.chargerAlerts
             settings.ownerChatId = before.ownerChatId
             settings.telegramBotToken = before.telegramBotToken
             settings.smtpUser = before.smtpUser

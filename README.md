@@ -31,3 +31,13 @@ Critical alerts that cannot reach Telegram/email (no internet or delivery failur
 ## UI structure (1.0.15)
 
 Five tabs, each owning its content: الرئيسية (protection summary + quick actions), الموقع (last known location, explicit «اطلب الموقع دلوقتي» request button — opening the tab sends nothing — and the encrypted location history with clear), السجل (events + evidence actions), التحكم (Telegram bot status, commands list, trusted contacts, saved evidence), الإعدادات (grouped in order: الحماية والقفل, تصوير الأدلة, التنبيهات, طريقة الشغل, النسخ الاحتياطي والتحديثات, التشخيص وعن التطبيق).
+
+## Audit fixes (1.0.16)
+
+- الموقع tab moved into its own `LocationScreen` instead of inline in `MainActivity`: it no longer auto-sends an alert when opened, shows the last known fix, requests a fresh fix only when the owner taps «اطلب الموقع دلوقتي», supports live tracking, and reads the encrypted `LocationHistory` (link, source, accuracy, clear with confirmation).
+- Settings split into `ui/settings/` sections (Security, Evidence, Notifications, Service mode, Backup & updates, Diagnostics) in the documented order, with a sticky save bar that appears when there are unsaved changes, errors, or a successful save.
+- `charger_alerts` is now a first-class `VigilSettings.chargerAlerts` property used by Settings, export/import, and the service instead of raw SharedPreferences access; export/import restores it correctly.
+- Leaving Vigil for a system picker/settings page, the device-admin dialog, or Vigil's own lock/dead-mode activity no longer ends the unlocked session early, so document-picker results (settings import/export, evidence picker) are delivered and the lock screen is not shown twice. Real backgrounding still relocks.
+- Onboarding requests `POST_NOTIFICATIONS` with its own launcher instead of reusing the SMS permission callback.
+- `LOCKED_BOOT_COMPLETED` removed from the manifest: Vigil's credential-encrypted settings are unreadable before first unlock, so the receiver could not act on it anyway.
+- Home tab shows the newest event instead of a static placeholder; Log tab uses the shared button components; Control tab no longer duplicates the location history card.

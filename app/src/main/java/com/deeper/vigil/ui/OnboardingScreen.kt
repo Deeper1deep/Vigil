@@ -52,6 +52,7 @@ import com.deeper.vigil.security.notificationPolicyIntent
 import com.deeper.vigil.data.VigilSettings
 import com.deeper.vigil.security.PermissionSnapshot
 import com.deeper.vigil.security.requestDeviceAdminIntent
+import com.deeper.vigil.startFlowActivity
 import com.deeper.vigil.ui.theme.VigilColors
 
 /**
@@ -98,6 +99,9 @@ fun OnboardingScreen(
         }
         onRefresh()
     }
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { onRefresh() }
 
     Column(
         Modifier
@@ -163,7 +167,7 @@ fun OnboardingScreen(
                     subtitle = "يقفل التليفون ويمسحه عن بُعد، وينبّهك لو اتوقف",
                     granted = snapshot.deviceAdmin,
                     icon = Icons.Filled.Lock,
-                ) { context.startActivity(requestDeviceAdminIntent(context)) }
+                ) { startFlowActivity(context, requestDeviceAdminIntent(context)) }
                 Divider()
                 PermissionRow(
                     title = "الموقع دايماً",
@@ -173,7 +177,7 @@ fun OnboardingScreen(
                 ) {
                     if (hasFineLocation(context) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         // Android 11+ only grants background location from the app settings page.
-                        context.startActivity(appDetailsIntent(context))
+                        startFlowActivity(context, appDetailsIntent(context))
                     } else {
                         locationLauncher.launch(
                             arrayOf(
@@ -191,9 +195,9 @@ fun OnboardingScreen(
                     icon = Icons.Filled.Notifications,
                 ) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        smsLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
-                        context.startActivity(appDetailsIntent(context))
+                        startFlowActivity(context, appDetailsIntent(context))
                     }
                 }
                 Divider()
@@ -208,7 +212,7 @@ fun OnboardingScreen(
                     icon = Icons.Filled.Send,
                 ) {
                     if (smsRestricted) {
-                        context.startActivity(appDetailsIntent(context))
+                        startFlowActivity(context, appDetailsIntent(context))
                     } else {
                         smsLauncher.launch(
                             arrayOf(
@@ -230,7 +234,7 @@ fun OnboardingScreen(
                     icon = Icons.Filled.Phone,
                 ) {
                     if (phoneRestricted) {
-                        context.startActivity(appDetailsIntent(context))
+                        startFlowActivity(context, appDetailsIntent(context))
                     } else {
                         phoneLauncher.launch(arrayOf(Manifest.permission.READ_PHONE_STATE))
                     }
@@ -241,14 +245,14 @@ fun OnboardingScreen(
                     subtitle = "يفتح إعدادات تحسين البطارية؛ السماح بالعمل في الخلفية يظل خاضعًا لسياسة أندرويد والشركة المصنعة",
                     granted = snapshot.batteryExempt,
                     icon = Icons.Filled.CheckCircle,
-                ) { context.startActivity(batterySettingsIntent()) }
+                ) { startFlowActivity(context, batterySettingsIntent()) }
                 Divider()
                 PermissionRow(
                     title = "صلاحية عدم الإزعاج",
                     subtitle = "يرن بأعلى صوت والتليفون صامت",
                     granted = snapshot.notificationPolicy,
                     icon = Icons.Filled.Notifications,
-                ) { context.startActivity(notificationPolicyIntent(context)) }
+                ) { startFlowActivity(context, notificationPolicyIntent(context)) }
             }
         }
 

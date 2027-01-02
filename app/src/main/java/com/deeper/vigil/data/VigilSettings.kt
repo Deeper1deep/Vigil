@@ -241,6 +241,11 @@ class VigilSettings(context: Context) {
         get() = prefs.getBoolean(KEY_SMS_ALERTS, true)
         set(value) = prefs.edit().putBoolean(KEY_SMS_ALERTS, value).apply()
 
+    /** Opt-in alert when the charger is connected or disconnected. Default off. */
+    var chargerAlerts: Boolean
+        get() = prefs.getBoolean(KEY_CHARGER_ALERTS, false)
+        set(value) = prefs.edit().putBoolean(KEY_CHARGER_ALERTS, value).apply()
+
     /**
      * While this is in the future, alerts stay on the phone and are not sent out. /stop sets it,
      * /resume clears it. Commands from the bot keep working either way.
@@ -383,6 +388,7 @@ class VigilSettings(context: Context) {
         const val KEY_DEAD = "dead_mode"
         const val KEY_ARMED = "lock_screen_armed"
         const val KEY_MUTED_UNTIL = "muted_until"
+        const val KEY_CHARGER_ALERTS = "charger_alerts"
         const val KEY_CAPTURE_PHOTOS = "capture_photos"
         const val KEY_CAPTURE_VIDEOS = "capture_videos"
         const val KEY_CAPTURE_AUDIO = "capture_audio"
