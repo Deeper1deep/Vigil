@@ -1,5 +1,6 @@
 package com.deeper.vigil.ui
 
+import com.deeper.vigil.AppSession
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,8 +59,6 @@ import com.deeper.vigil.data.EventLog
 import com.deeper.vigil.data.TrustedContact
 import com.deeper.vigil.data.TrustedContacts
 import com.deeper.vigil.data.VigilSettings
-import com.deeper.vigil.location.LocationHistory
-import com.deeper.vigil.location.LocationHistoryPolicy
 import com.deeper.vigil.ui.theme.VigilColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -138,14 +137,6 @@ fun ControlScreen() {
             }
         }
     }
-    val initialLocationHistory = remember { runCatching { LocationHistory.entries(context) } }
-    var locationHistory by remember { mutableStateOf(initialLocationHistory.getOrDefault(emptyList())) }
-    var locationHistoryError by remember {
-        mutableStateOf(
-            if (initialLocationHistory.isFailure) "تعذر قراءة سجل الموقع." else ""
-        )
-    }
-    var showClearLocationHistory by remember { mutableStateOf(false) }
     var botState by remember { mutableStateOf(BotStatus.state(context)) }
     var botUsername by remember { mutableStateOf(settings.botUsername) }
     LaunchedEffect(Unit) {
@@ -278,70 +269,6 @@ fun ControlScreen() {
         Spacer(Modifier.height(12.dp))
         VigilCard(Modifier.fillMaxWidth()) {
             Column {
-                SectionTitle("سجل الموقع", "${locationHistory.size}")
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "آخر مواقع التليفون سجلها وهو بيجيب موقع لسبب تاني، محفوظة مشفرة على التليفون بس وبتتمسح لوحدها بعد 30 يوم.",
-                    color = VigilColors.TextTertiary,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (locationHistoryError.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(locationHistoryError, color = VigilColors.Warn, style = MaterialTheme.typography.bodySmall)
-                }
-                Spacer(Modifier.height(10.dp))
-                if (locationHistory.isEmpty() && locationHistoryError.isEmpty()) {
-                    Text(
-                        "مفيش مواقع متسجلة لسه. أول ما التليفون يجيب موقع، هيظهر هنا.",
-                        color = VigilColors.TextSecondary,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                } else {
-                    locationHistory.take(10).forEach { entry ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    "https://maps.google.com/?q=${entry.latitude},${entry.longitude}",
-                                    color = VigilColors.Text,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                                Text(
-                                    buildString {
-                                        append(LocationHistoryPolicy.sourceLabel(entry.source))
-                                        entry.accuracyMeters?.let { append(" — الدقة: ${it.toInt()} متر") }
-                                    },
-                                    color = VigilColors.TextTertiary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
-                            }
-                            Text(
-                                SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(entry.at)),
-                                color = VigilColors.TextTertiary,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Divider()
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        Modifier
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(VigilColors.Surface2)
-                            .clickableNoRipple { showClearLocationHistory = true }
-                            .padding(horizontal = 14.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Filled.Clear, contentDescription = null, tint = VigilColors.Bad, modifier = Modifier.size(17.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("مسح سجل الموقع", color = VigilColors.Bad, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-
-        Spacer(Modifier.height(12.dp))
-        VigilCard(Modifier.fillMaxWidth()) {
-            Column {
                 SectionTitle("الأدلة المحفوظة", "${evidenceItems.size}/100")
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -352,7 +279,10 @@ fun ControlScreen() {
                 Spacer(Modifier.height(10.dp))
                 PrimaryButton(
                     text = "اختيار صورة أو فيديو أو صوت",
-                    onClick = { evidencePicker.launch(arrayOf("image/*", "video/*", "audio/*")) },
+                    onClick = {
+                        AppSession.beginExternalFlow()
+                        evidencePicker.launch(arrayOf("image/*", "video/*", "audio/*"))
+                    },
                 )
                 if (evidenceMessage.isNotEmpty()) {
                     Spacer(Modifier.height(8.dp))
@@ -473,34 +403,6 @@ fun ControlScreen() {
         }
 
         Spacer(Modifier.height(90.dp))
-    }
-
-    if (showClearLocationHistory) {
-        AlertDialog(
-            onDismissRequest = { showClearLocationHistory = false },
-            containerColor = VigilColors.Surface1,
-            titleContentColor = VigilColors.Text,
-            textContentColor = VigilColors.TextSecondary,
-            title = { Text("مسح سجل الموقع؟") },
-            text = { Text("كل المواقع المتسجلة هتتمسح من التليفون، ومش هينفع ترجع.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    runCatching {
-                        LocationHistory.clear(context)
-                        LocationHistory.entries(context)
-                    }.onSuccess {
-                        locationHistory = it
-                        locationHistoryError = ""
-                    }.onFailure {
-                        locationHistoryError = "تعذر مسح سجل الموقع."
-                    }
-                    showClearLocationHistory = false
-                }) { Text("مسح", color = VigilColors.Bad) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearLocationHistory = false }) { Text("إلغاء") }
-            },
-        )
     }
 
     if (showAdd) {

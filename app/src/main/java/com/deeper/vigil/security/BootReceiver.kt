@@ -12,19 +12,15 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
         if (action != Intent.ACTION_BOOT_COMPLETED &&
-            action != Intent.ACTION_LOCKED_BOOT_COMPLETED &&
             action != Intent.ACTION_MY_PACKAGE_REPLACED
         ) return
         val settings = VigilSettings(context)
         if (!settings.hasLockCode) return
-        if (action == Intent.ACTION_BOOT_COMPLETED ||
-            action == Intent.ACTION_LOCKED_BOOT_COMPLETED
-        ) {
-            // Normal (non-critical) alert through the usual gate: the owner's mute and
-            // the duplicate/budget rules apply, and the identical title/detail means the
-            // locked-boot and boot-completed deliveries collapse into one message. If
-            // the network is not up yet the alert stays in the pending queue and the
-            // service ticker flushes it. A package update is not a reboot: no alert.
+        if (action == Intent.ACTION_BOOT_COMPLETED) {
+            // LOCKED_BOOT_COMPLETED is intentionally not registered: Vigil's settings live in
+            // credential-encrypted storage and are unreadable before the first unlock. If the
+            // network is not up yet the alert stays in the pending queue and the service ticker
+            // flushes it. A package update is not a reboot: no alert.
             runCatching {
                 AlertDispatcher.dispatch(
                     context,

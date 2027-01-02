@@ -163,15 +163,11 @@ class VigilService : Service() {
                         AlertDispatcher.dispatch(this@VigilService, "البطارية على وشك تخلص", where, "التليفون")
                     }
                     Intent.ACTION_POWER_CONNECTED, Intent.ACTION_POWER_DISCONNECTED -> {
-                        // Opt-in only, default off. The toggle lives in VigilSettings'
-                        // prefs file under "charger_alerts" (the Settings UI switch is
-                        // added separately); read it raw here so this service does not
-                        // depend on a settings property that may not exist yet. Read at
-                        // event time so flipping the toggle needs no service restart.
-                        // Normal alert: mute/duplicate/budget gate applies as usual.
+                        // Opt-in only, default off. Read at event time so flipping the toggle
+                        // needs no service restart. Normal alert: the mute/duplicate/budget
+                        // gate applies as usual.
                         val enabled = runCatching {
-                            this@VigilService.getSharedPreferences("vigil_settings", Context.MODE_PRIVATE)
-                                .getBoolean("charger_alerts", false)
+                            VigilSettings(this@VigilService).chargerAlerts
                         }.getOrDefault(false)
                         if (enabled) {
                             val battery = this@VigilService

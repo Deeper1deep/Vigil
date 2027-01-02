@@ -34,6 +34,7 @@ import com.deeper.vigil.ui.BottomNav
 import com.deeper.vigil.ui.ComingSoon
 import com.deeper.vigil.ui.ControlScreen
 import com.deeper.vigil.ui.HomeScreen
+import com.deeper.vigil.ui.LocationScreen
 import com.deeper.vigil.ui.LogScreen
 import com.deeper.vigil.ui.OnboardingScreen
 import com.deeper.vigil.ui.SettingsScreen
@@ -48,10 +49,22 @@ import com.deeper.vigil.ui.theme.VigilColors
 import com.deeper.vigil.ui.theme.VigilTheme
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        // A pending external-flow marker that never reached onStop (for example a picker or
+        // settings screen that failed to open) must not survive into the next real backgrounding.
+        AppSession.cancelExternalFlow()
+    }
+
     override fun onStop() {
         super.onStop()
         // Leaving the app ends the session: whoever picks the phone up next must enter the code.
-        if (!isChangingConfigurations) AppSession.unlocked = false
+        // Navigating to a system picker/settings screen, or to Vigil's own lock/dead-mode
+        // activity, is not leaving: locking there would drop activity results (import/export,
+        // evidence picker) and double-lock after closing the remote lock screen.
+        if (!isChangingConfigurations && !AppSession.consumeExternalFlow()) {
+            AppSession.unlocked = false
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -214,6 +227,37 @@ private fun SecureStorageUnavailableScreen() {
 /** Unlock state for this foreground session only; relocked whenever the app leaves foreground. */
 object AppSession {
     var unlocked: Boolean by mutableStateOf(false)
+
+    @Volatile
+    private var externalFlowStartedAt: Long = 0L
+
+    /**
+     * Marks the next stop as an in-app continuation (system file picker, settings/permission
+     * page, device-admin dialog, or Vigil's own lock/dead-mode activity) so the session stays
+     * unlocked when that screen opens. One-shot and time-boxed; cleared on resume if unused.
+     */
+    fun beginExternalFlow() {
+        externalFlowStartedAt = System.currentTimeMillis()
+    }
+
+    fun cancelExternalFlow() {
+        externalFlowStartedAt = 0L
+    }
+
+    fun consumeExternalFlow(): Boolean {
+        val startedAt = externalFlowStartedAt
+        externalFlowStartedAt = 0L
+        return startedAt > 0L && System.currentTimeMillis() - startedAt <= EXTERNAL_FLOW_WINDOW_MS
+    }
+
+    private const val EXTERNAL_FLOW_WINDOW_MS = 60_000L
+}
+
+/** Starts an activity that is part of the current flow without dropping the unlocked session. */
+fun startFlowActivity(context: android.content.Context, intent: Intent) {
+    AppSession.beginExternalFlow()
+    runCatching { context.startActivity(intent) }
+        .onFailure { AppSession.cancelExternalFlow() }
 }
 
 @Composable
@@ -272,7 +316,8 @@ private fun VigilApp() {
                                     1 -> {
                                         settings.lockScreenArmed = true
                                         AdminActions.lockNow(context)
-                                        context.startActivity(
+                                        startFlowActivity(
+                                            context,
                                             Intent(context, LockActivity::class.java)
                                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         )
@@ -288,7 +333,8 @@ private fun VigilApp() {
                                     else -> {
                                         settings.deadMode = true
                                         AdminActions.lockNow(context)
-                                        context.startActivity(
+                                        startFlowActivity(
+                                            context,
                                             Intent(context, DeadModeActivity::class.java)
                                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                         )
@@ -296,44 +342,7 @@ private fun VigilApp() {
                                 }
                             },
                         )
-                        1 -> {
-                            // Dispatch once per visit to this tab, never during composition:
-                            // recomposition would otherwise spam a new alert every redraw.
-                            androidx.compose.runtime.LaunchedEffect(Unit) {
-                                AlertDispatcher.dispatch(
-                                    context,
-                                    "طلب الموقع",
-                                    com.deeper.vigil.location.LocationHelper.describe(
-                                        com.deeper.vigil.location.LocationHelper.lastKnown(context)
-                                    ),
-                                    "انت",
-                                )
-                            }
-                            val locationHistory = remember {
-                                runCatching {
-                                    com.deeper.vigil.data.EventLog(context).list()
-                                        .filter { it.title.contains("موقع") }
-                                        .take(20)
-                                }.getOrDefault(emptyList())
-                            }
-                            Column(Modifier.padding(16.dp)) {
-                                Text(
-                                    "اتبعت طلب الموقع. النتيجة هتوصلك على تيليجرام والإيميل.",
-                                    color = VigilColors.Text,
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                Text("آخر المواقع المسجلة", color = VigilColors.TextSecondary)
-                                if (locationHistory.isEmpty()) {
-                                    Spacer(Modifier.height(8.dp))
-                                    Text("مفيش مواقع متسجلة لسه.", color = VigilColors.TextTertiary)
-                                }
-                                locationHistory.forEach { entry ->
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(entry.title, color = VigilColors.Text)
-                                    Text(entry.detail, color = VigilColors.TextTertiary)
-                                }
-                            }
-                        }
+                        1 -> LocationScreen()
                         2 -> LogScreen()
                         3 -> ControlScreen()
                         else -> SettingsScreen(snapshot, onOpenSetup = { showOnboarding = true })

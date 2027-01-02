@@ -1,6 +1,6 @@
 # Vigil security review
 
-Status: active review on `feature/intruder-detection-engine`.
+Status: active review on `main` (1.0.16). Earlier notes below about `feature/intruder-detection-engine` and PR #1 are historical.
 This document records verified code changes and remaining work. It is not a claim that the app is vulnerability-free.
 
 ## Changes made in this branch
@@ -77,6 +77,15 @@ This document records verified code changes and remaining work. It is not a clai
 - Evidence source metadata records the capture step (front/rear + media type) alongside the existing event ID, timestamp, encrypted file, and location metadata. Email and Telegram captions show an Arabic label and formatted time; raw epoch, record UUID, and English source names are not sent to the owner.
 - Android camera/microphone privacy indicators and the foreground-service notification remain system-managed. The app does not attempt to hide either.
 - **Not yet validated:** physical-device concurrent-camera capability, simultaneous capture, Android 14+ background camera start behavior, camera interruption/stop behavior, real Telegram photo/video upload, and real SMTP delivery. Do not treat this branch as production-ready until the release checklist gates pass.
+
+## Audit fixes (1.0.16)
+
+- The location tab no longer sends an alert automatically on open. `LocationScreen` only requests a fresh fix and dispatches an alert after an explicit owner tap; otherwise it reads the last known fix and the encrypted location history.
+- Session lock on backgrounding now uses a one-shot, 60-second external-flow marker (`AppSession.beginExternalFlow` / `startFlowActivity`): system file pickers, settings/permission pages, the device-admin dialog, and Vigil's own lock/dead-mode activities keep the current unlocked session; any other stop still relocks. The marker is cleared on resume if unused, so a failed launch cannot keep the session open.
+- `charger_alerts` is read/written only through `VigilSettings.chargerAlerts` (same hardened preferences path), including encrypted settings export/import.
+- `LOCKED_BOOT_COMPLETED` is no longer registered: settings live in credential-encrypted storage and are unreadable in direct-boot mode.
+- Onboarding uses a dedicated `RequestPermission` launcher for `POST_NOTIFICATIONS`.
+- README/SECURITY_REVIEW refreshed to describe the current `main` state; old branch/PR #1 notes are historical.
 
 ## Audit fixes (1.0.13)
 
